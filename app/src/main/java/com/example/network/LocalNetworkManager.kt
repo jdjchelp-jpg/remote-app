@@ -58,6 +58,21 @@ class LocalNetworkManager(private val context: Context) {
     companion object {
         const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
         const val API_LEVEL_ANDROID_17 = 37
+
+        fun sanitizeHostForInet(rawHost: String): String =
+            rawHost.trim()
+                .removePrefix("http://")
+                .removePrefix("https://")
+                .substringBefore('/')
+                .trim()
+                .removeSurrounding("[", "]")
+                .substringBefore('%')
+                .trim()
+
+        fun formatHostForUrl(rawHost: String): String {
+            val clean = sanitizeHostForInet(rawHost)
+            return if (clean.contains(':') && !clean.contains('.')) "[$clean]" else clean
+        }
     }
 
     private val connectivityManager =
@@ -234,13 +249,21 @@ class LocalNetworkManager(private val context: Context) {
         }
     }
 
+    fun sanitizeHostForInet(rawHost: String): String =
+        Companion.sanitizeHostForInet(rawHost)
+
+    fun formatHostForUrl(rawHost: String): String =
+        Companion.formatHostForUrl(rawHost)
+
     suspend fun probeTcpPort(host: String, port: Int, timeoutMs: Int = 1400): TcpProbeResult =
         withContext(Dispatchers.IO) {
             val start = System.currentTimeMillis()
             var socket: Socket? = null
             try {
+                val cleanHost = sanitizeHostForInet(host)
+                require(cleanHost.isNotBlank()) { "Host address is empty" }
                 socket = Socket()
-                socket.connect(InetSocketAddress(InetAddress.getByName(host), port), timeoutMs)
+                socket.connect(InetSocketAddress(InetAddress.getByName(cleanHost), port), timeoutMs)
                 val elapsed = System.currentTimeMillis() - start
                 TcpProbeResult(reachable = true, latencyMs = elapsed)
             } catch (t: Throwable) {
@@ -287,12 +310,13 @@ class LocalNetworkManager(private val context: Context) {
         sslContext.init(null, arrayOf(trustManager), java.security.SecureRandom())
         val socketFactory: SSLSocketFactory = sslContext.socketFactory
 
+        val cleanExpected = sanitizeHostForInet(expectedHostIp)
         val deviceScopedVerifier = HostnameVerifier { hostname, _ ->
-            hostname.equals(expectedHostIp, ignoreCase = true) ||
-                hostname.removeSurrounding("[", "]").equals(expectedHostIp, ignoreCase = true)
+            val cleanHostname = hostname.removeSurrounding("[", "]")
+            cleanHostname.equals(cleanExpected, ignoreCase = true)
         }
 
-        return OkHttpClient.Builder()
+        return standardHttpClient.newBuilder()
             .sslSocketFactory(socketFactory, trustManager)
             .hostnameVerifier(deviceScopedVerifier)
             .connectTimeout(3500, TimeUnit.MILLISECONDS)
@@ -309,6 +333,8 @@ class LocalNetworkManager(private val context: Context) {
         var observedFp: String? = null
         var subject: String? = null
         try {
+            val cleanHost = sanitizeHostForInet(hostIp)
+            require(cleanHost.isNotBlank()) { "Host address is empty" }
             val tm = object : X509TrustManager {
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
@@ -327,7 +353,7 @@ class LocalNetworkManager(private val context: Context) {
             val ctx = SSLContext.getInstance("TLS")
             ctx.init(null, arrayOf(tm), null)
             ctx.socketFactory.createSocket().use { sock ->
-                sock.connect(InetSocketAddress(InetAddress.getByName(hostIp), port), 2200)
+                sock.connect(InetSocketAddress(InetAddress.getByName(cleanHost), port), 2200)
                 val sslSock = sock as javax.net.ssl.SSLSocket
                 sslSock.soTimeout = 2200
                 sslSock.startHandshake()

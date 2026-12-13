@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -125,7 +126,7 @@ class DiscoveryEngine(
             }
             runCatching {
                 nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
-                activeListeners.add(listener)
+                synchronized(activeListeners) { activeListeners.add(listener) }
             }.onFailure {
                 appendLog("NsdManager error on $serviceType: ${it.message}")
             }
@@ -159,8 +160,9 @@ class DiscoveryEngine(
     }
 
     private fun stopMdnsListeners() {
-        val copy = activeListeners.toList()
-        activeListeners.clear()
+        val copy = synchronized(activeListeners) {
+            activeListeners.toList().also { activeListeners.clear() }
+        }
         for (listener in copy) {
             runCatching { nsdManager.stopServiceDiscovery(listener) }
         }
@@ -202,7 +204,7 @@ class DiscoveryEngine(
                 try {
                     socket.receive(packet)
                     val response = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                    val senderIp = packet.address.hostAddress ?: continue
+                    val senderIp = packet.address.hostAddress?.substringBefore('%') ?: continue
                     val headers = parseSsdpHeaders(response)
                     val device = classifyFromSsdp(senderIp, headers)
                     if (device != null) {
@@ -384,7 +386,8 @@ class DiscoveryEngine(
             fullSignature.contains("samsung") -> {
                 // Distinguish Samsung Legacy (pre-Tizen, e.g. J5200) vs Samsung Tizen!
                 val tizenProbe = runCatching {
-                    val req = Request.Builder().url("http://$senderIp:8001/api/v2/").get().build()
+                    val hostForUrl = networkManager.formatHostForUrl(senderIp)
+                    val req = Request.Builder().url("http://$hostForUrl:8001/api/v2/").get().build()
                     networkManager.standardHttpClient.newCall(req).execute().use { it.isSuccessful }
                 }.getOrDefault(false)
 
@@ -473,23 +476,27 @@ class DiscoveryEngine(
         hostIp: String,
         preferredPlatform: DevicePlatform? = null
     ): List<DiscoveredDevice> = coroutineScope {
-        val logs = mutableListOf("Manual probe started for $hostIp")
-        val candidatePorts = listOf(55000, 8001, 8002, 6466, 6467, 8080, 8008, 5555, 80, 3000, 3001, 8060, 7345, 9000, 49152)
+        val cleanHost = networkManager.sanitizeHostForInet(hostIp)
+        if (cleanHost.isBlank()) return@coroutineScope emptyList()
+        val hostForUrl = networkManager.formatHostForUrl(cleanHost)
+        val logs = mutableListOf("Manual probe started for $cleanHost")
+        val candidatePorts = listOf(55000, 8000, 8001, 8002, 6466, 6467, 8080, 8008, 5555, 80, 50002, 3000, 3001, 8060, 7345, 9000, 36667, 55523, 49152)
         val probeResults = candidatePorts.map { port ->
-            async { port to networkManager.probeTcpPort(hostIp, port, 1200) }
+            async { port to networkManager.probeTcpPort(cleanHost, port, 1200) }
         }.awaitAll().toMap()
 
         val openPorts = probeResults.filterValues { it.reachable }.keys.sorted()
-        logs += "Open TCP ports on $hostIp: ${if (openPorts.isEmpty()) "None" else openPorts.joinToString()}"
+        logs += "Open TCP ports on $cleanHost: ${if (openPorts.isEmpty()) "None" else openPorts.joinToString()}"
 
         val found = mutableListOf<DiscoveredDevice>()
 
-        // Check Samsung Tizen HTTP
-        if (8001 in openPorts || 8002 in openPorts) {
+        // Check Samsung Tizen HTTP :8000 / WS :8001 / WSS :8002
+        if (8000 in openPorts || 8001 in openPorts || 8002 in openPorts) {
             var model = ""
             var name = "Samsung Tizen TV"
+            val probePort = if (8001 in openPorts) 8001 else 8000
             runCatching {
-                val req = Request.Builder().url("http://$hostIp:8001/api/v2/").get().build()
+                val req = Request.Builder().url("http://$hostForUrl:$probePort/api/v2/").get().build()
                 networkManager.standardHttpClient.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (body.contains("Tizen") || body.contains("device")) {
@@ -499,15 +506,15 @@ class DiscoveryEngine(
                 }
             }
             found += makeManualDevice(
-                hostIp, 8002, DevicePlatform.SAMSUNG_TIZEN, DeviceFormFactor.TV_DISPLAY,
-                name, model, "Port 8001/8002 Samsung Tizen endpoint reachable", openPorts, logs, true
+                cleanHost, 8002, DevicePlatform.SAMSUNG_TIZEN, DeviceFormFactor.TV_DISPLAY,
+                name, model, "Port 8000/8001/8002 Samsung Tizen endpoint reachable", openPorts, logs, true
             )
         }
 
         // Check Samsung Legacy (e.g. UN43J5200AFXZA on TCP 55000)
         if (55000 in openPorts) {
             found += makeManualDevice(
-                hostIp, 55000, DevicePlatform.SAMSUNG_LEGACY, DeviceFormFactor.TV_DISPLAY,
+                cleanHost, 55000, DevicePlatform.SAMSUNG_LEGACY, DeviceFormFactor.TV_DISPLAY,
                 "Samsung Legacy TV (J-Series)", "Pre-Tizen",
                 "TCP 55000 legacy socket open; needs firmware command handshake check", openPorts, logs, true
             )
@@ -516,7 +523,7 @@ class DiscoveryEngine(
         // Check Android TV Remote v2
         if (6466 in openPorts || 6467 in openPorts) {
             found += makeManualDevice(
-                hostIp, 6466, DevicePlatform.ANDROID_TV, DeviceFormFactor.STREAMING_STICK,
+                cleanHost, 6466, DevicePlatform.ANDROID_TV, DeviceFormFactor.STREAMING_STICK,
                 "Android TV Device", "", "Android TV Remote v2 TLS ports 6466/6467 open", openPorts, logs, true
             )
         }
@@ -526,7 +533,7 @@ class DiscoveryEngine(
             var model = ""
             var name = "Roku Device"
             runCatching {
-                val req = Request.Builder().url("http://$hostIp:8060/query/device-info").get().build()
+                val req = Request.Builder().url("http://$hostForUrl:8060/query/device-info").get().build()
                 networkManager.standardHttpClient.newCall(req).execute().use { resp ->
                     val xml = resp.body?.string().orEmpty()
                     if (xml.contains("roku", ignoreCase = true)) {
@@ -536,7 +543,7 @@ class DiscoveryEngine(
                 }
             }
             found += makeManualDevice(
-                hostIp, 8060, DevicePlatform.ROKU, DeviceFormFactor.STREAMING_STICK,
+                cleanHost, 8060, DevicePlatform.ROKU, DeviceFormFactor.STREAMING_STICK,
                 name, model, "Roku ECP HTTP /query/device-info verified", openPorts, logs, true
             )
         }
@@ -545,7 +552,7 @@ class DiscoveryEngine(
         if (7345 in openPorts || 9000 in openPorts) {
             val activePort = if (7345 in openPorts) 7345 else 9000
             found += makeManualDevice(
-                hostIp, activePort, DevicePlatform.VIZIO_SMARTCAST, DeviceFormFactor.TV_DISPLAY,
+                cleanHost, activePort, DevicePlatform.VIZIO_SMARTCAST, DeviceFormFactor.TV_DISPLAY,
                 "Vizio SmartCast TV", "", "HTTPS SmartCast port $activePort open", openPorts, logs, true
             )
         }
@@ -553,24 +560,29 @@ class DiscoveryEngine(
         // Check LG webOS
         if (3000 in openPorts || 3001 in openPorts) {
             found += makeManualDevice(
-                hostIp, if (3001 in openPorts) 3001 else 3000,
+                cleanHost, if (3001 in openPorts) 3001 else 3000,
                 DevicePlatform.LG_WEBOS, DeviceFormFactor.TV_DISPLAY,
                 "LG webOS TV", "", "SSAP WebSocket port reachable", openPorts, logs, true
             )
         }
 
-        // Check Sony Bravia
-        if (80 in openPorts) {
-            val isSony = runCatching {
-                val req = Request.Builder().url("http://$hostIp/sony/system").get().build()
-                networkManager.standardHttpClient.newCall(req).execute().use { resp ->
-                    resp.code in listOf(200, 401, 403, 405)
-                }
-            }.getOrDefault(false)
+        // Check Sony Bravia (HTTP :80 / :50002 IRCC endpoint)
+        if (80 in openPorts || 50002 in openPorts) {
+            val isSony = if (80 in openPorts) {
+                runCatching {
+                    val req = Request.Builder().url("http://$hostForUrl/sony/system").get().build()
+                    networkManager.standardHttpClient.newCall(req).execute().use { resp ->
+                        resp.code in listOf(200, 401, 403, 405)
+                    }
+                }.getOrDefault(false)
+            } else {
+                true
+            }
             if (isSony) {
+                val sonyPort = if (80 in openPorts) 80 else 50002
                 found += makeManualDevice(
-                    hostIp, 80, DevicePlatform.SONY_BRAVIA, DeviceFormFactor.TV_DISPLAY,
-                    "Sony Bravia TV", "", "Sony /sony/system HTTP endpoint responded", openPorts, logs, true
+                    cleanHost, sonyPort, DevicePlatform.SONY_BRAVIA, DeviceFormFactor.TV_DISPLAY,
+                    "Sony Bravia TV", "", "Sony IRCC/REST endpoint responded on :$sonyPort", openPorts, logs, true
                 )
             }
         }
@@ -580,23 +592,28 @@ class DiscoveryEngine(
             if (8080 in openPorts || 8008 in openPorts) {
                 val activePort = if (8080 in openPorts) 8080 else 8008
                 found += makeManualDevice(
-                    hostIp, activePort, DevicePlatform.FIRE_OS_LAN, DeviceFormFactor.STREAMING_STICK,
+                    cleanHost, activePort, DevicePlatform.FIRE_OS_LAN, DeviceFormFactor.STREAMING_STICK,
                     "Fire TV (LAN Remote)", "", "LAN port $activePort open; verify Whisperplay/Fire LAN pairing", openPorts, logs, true
                 )
             }
             if (5555 in openPorts) {
                 found += makeManualDevice(
-                    hostIp, 5555, DevicePlatform.FIRE_OS_ADB, DeviceFormFactor.STREAMING_STICK,
+                    cleanHost, 5555, DevicePlatform.FIRE_OS_ADB, DeviceFormFactor.STREAMING_STICK,
                     "Fire TV (ADB Debugging)", "", "TCP 5555 ADB debugging port open (requires on-TV RSA approval)", openPorts, logs, true
                 )
             }
         }
 
-        // Check Apple TV MRP
-        if (49152 in openPorts) {
+        // Check Apple TV MRP (:36667 / :49152) & Companion (:55523)
+        if (36667 in openPorts || 55523 in openPorts || 49152 in openPorts) {
+            val applePort = when {
+                36667 in openPorts -> 36667
+                55523 in openPorts -> 55523
+                else -> 49152
+            }
             found += makeManualDevice(
-                hostIp, 49152, DevicePlatform.APPLE_TV, DeviceFormFactor.STREAMING_STICK,
-                "Apple TV", "", "Port 49152 open (MRP/AirPlay family)", openPorts, logs, false
+                cleanHost, applePort, DevicePlatform.APPLE_TV, DeviceFormFactor.STREAMING_STICK,
+                "Apple TV", "", "Port $applePort open (MRP :36667 / Companion :55523 family)", openPorts, logs, false
             )
         }
 
@@ -604,7 +621,7 @@ class DiscoveryEngine(
         if (found.isEmpty() && preferredPlatform != null) {
             val isVega = preferredPlatform == DevicePlatform.VEGA_OS
             found += makeManualDevice(
-                hostIp,
+                cleanHost,
                 preferredPlatform.defaultPort,
                 preferredPlatform,
                 if (preferredPlatform == DevicePlatform.SAMSUNG_LEGACY || preferredPlatform == DevicePlatform.SAMSUNG_TIZEN || preferredPlatform == DevicePlatform.SONY_BRAVIA || preferredPlatform == DevicePlatform.LG_WEBOS || preferredPlatform == DevicePlatform.VIZIO_SMARTCAST) {
@@ -612,7 +629,7 @@ class DiscoveryEngine(
                 } else {
                     DeviceFormFactor.STREAMING_STICK
                 },
-                "${preferredPlatform.displayName} ($hostIp)",
+                "${preferredPlatform.displayName} ($cleanHost)",
                 "",
                 if (isVega) "Vega OS experimental entry — no verified LAN control protocol yet" else "Manual host configured; port ${preferredPlatform.defaultPort} did not answer probe (TV may be asleep)",
                 openPorts,
@@ -749,7 +766,7 @@ class DiscoveryEngine(
     }
 
     private fun appendLog(line: String) {
-        _scanLog.value = (_scanLog.value + line).takeLast(60)
+        _scanLog.update { (it + line).takeLast(60) }
     }
 
     private fun extractXmlTag(xml: String, tag: String): String? {

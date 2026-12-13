@@ -46,6 +46,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.DeviceFormFactor
 import com.example.model.DevicePlatform
 import com.example.model.DiscoveredDevice
+import com.example.model.DriverSupportTier
 import com.example.model.NetworkHealthState
 import com.example.model.RemoteProfile
 import com.example.ui.theme.StatusExperimentalAmber
@@ -218,7 +220,14 @@ fun DevicesScreen(
                 }
             }
 
-            // 5. App Preferences (Liquid Glass, Haptics, Unsupported keys, Dynamic color)
+            // 5. Protocol Drivers Reference Catalog
+            item {
+                ProtocolDriversCard(
+                    drivers = DevicePlatform.networkDrivers
+                )
+            }
+
+            // 6. App Preferences (Liquid Glass, Haptics, Unsupported keys, Dynamic color)
             item {
                 PreferencesCard(
                     hapticsEnabled = state.settings.hapticsEnabled,
@@ -657,6 +666,77 @@ private fun SavedProfileCard(
 }
 
 @Composable
+private fun ProtocolDriversCard(
+    drivers: List<DevicePlatform>
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.testTag("protocol_drivers_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Lan, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("Protocol drivers", style = MaterialTheme.typography.titleMedium)
+            }
+            drivers.forEachIndexed { index, driver ->
+                if (index > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                }
+                val (badgeBg, badgeFg) = when (driver.driverSupportTier) {
+                    DriverSupportTier.SUPPORTED -> StatusVerifiedGreen.copy(alpha = 0.14f) to StatusVerifiedGreen
+                    DriverSupportTier.EXPERIMENTAL -> StatusExperimentalAmber.copy(alpha = 0.16f) to StatusExperimentalAmber
+                    DriverSupportTier.DISCOVERY_ONLY -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = driver.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = driver.protocolEndpointsLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = driver.driverSupportTier.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PreferencesCard(
     hapticsEnabled: Boolean,
     showUnsupported: Boolean,
@@ -886,7 +966,13 @@ private fun ProfileEditorSheet(
                     DevicePlatform.entries.forEach { p ->
                         DropdownMenuItem(
                             text = {
-                                Text(if (p.isExperimental) "${p.displayName} [Experimental]" else p.displayName)
+                                Text(
+                                    if (p.driverSupportTier != DriverSupportTier.SUPPORTED) {
+                                        "${p.displayName} [${p.driverSupportTier.label}]"
+                                    } else {
+                                        p.displayName
+                                    }
+                                )
                             },
                             onClick = {
                                 platform = p

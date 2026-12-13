@@ -26,8 +26,10 @@ import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URLEncoder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Registry keeping Samsung pre-Tizen (J-series e.g. UN43J5200AFXZA) strictly separated
@@ -158,6 +160,8 @@ class SamsungLegacyDriver(
     override suspend fun disconnect() = Unit
 
     private fun sendLegacyFrame(hostIp: String, port: Int, keyCode: String?): Result<Unit> = runCatching {
+        val cleanHost = networkManager.sanitizeHostForInet(hostIp)
+        require(cleanHost.isNotBlank()) { "Host IP is empty" }
         val localIp = networkManager.networkState.value.localIpv4 ?: "192.168.1.50"
         val ipB64 = Base64.encodeToString(localIp.toByteArray(), Base64.NO_WRAP)
         val macB64 = Base64.encodeToString("02:00:00:00:00:00".toByteArray(), Base64.NO_WRAP)
@@ -173,7 +177,7 @@ class SamsungLegacyDriver(
         val authPacket = wrapIappPacket("iphone.iapp.samsung", authPayload)
 
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(InetAddress.getByName(hostIp), port), 1800)
+            socket.connect(InetSocketAddress(InetAddress.getByName(cleanHost), port), 1800)
             socket.soTimeout = 1800
             val out = socket.getOutputStream()
             out.write(authPacket)
@@ -222,6 +226,7 @@ class SamsungTizenDriver(
 ) : ProtocolDriver {
     override val platform: DevicePlatform = DevicePlatform.SAMSUNG_TIZEN
 
+    @Volatile
     private var activeWebSocket: WebSocket? = null
 
     override fun buildActions(profile: RemoteProfile): List<RemoteAction> =
@@ -229,69 +234,99 @@ class SamsungTizenDriver(
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val useSecure = profile.port != 8001
-            val port = if (useSecure) 8002 else 8001
-            var observedFp = profile.tlsCertFingerprint
-            val client = if (useSecure) {
-                networkManager.buildDeviceScopedHttpsClient(
-                    expectedHostIp = profile.hostIp,
-                    pinnedSha256 = profile.tlsCertFingerprint,
-                    onObservedFingerprint = { observedFp = it }
+            runCatching {
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                if (hostForUrl.isBlank()) {
+                    return@runCatching DriverConnectResult.Failed("Samsung Tizen host IP is empty")
+                }
+                val useSecure = profile.port != 8001
+                val port = if (useSecure) 8002 else 8001
+                var observedFp = profile.tlsCertFingerprint
+                val client = if (useSecure) {
+                    networkManager.buildDeviceScopedHttpsClient(
+                        expectedHostIp = profile.hostIp,
+                        pinnedSha256 = profile.tlsCertFingerprint,
+                        onObservedFingerprint = { observedFp = it }
+                    )
+                } else {
+                    networkManager.standardHttpClient
+                }
+
+                val encodedName = Base64.encodeToString("BeamRemote".toByteArray(), Base64.NO_WRAP)
+                val cleanToken = profile.authToken?.trim()?.takeIf { it.isNotBlank() }
+                val tokenParam = if (cleanToken != null) {
+                    "&token=${URLEncoder.encode(cleanToken, "UTF-8")}"
+                } else {
+                    ""
+                }
+                val scheme = if (useSecure) "wss" else "ws"
+                val url = "$scheme://$hostForUrl:$port/api/v2/channels/samsung.remote.control?name=$encodedName$tokenParam"
+
+                val latch = CountDownLatch(1)
+                val resultRef = AtomicReference<DriverConnectResult>(
+                    DriverConnectResult.Failed("Timed out waiting for Tizen TV response")
                 )
-            } else {
-                networkManager.standardHttpClient
-            }
 
-            val encodedName = Base64.encodeToString("BeamRemote".toByteArray(), Base64.NO_WRAP)
-            val tokenParam = if (!profile.authToken.isNullOrBlank()) "&token=${profile.authToken}" else ""
-            val scheme = if (useSecure) "wss" else "ws"
-            val url = "$scheme://${profile.hostIp}:$port/api/v2/channels/samsung.remote.control?name=$encodedName$tokenParam"
+                runCatching { activeWebSocket?.close(1000, "Reconnect") }
+                activeWebSocket = null
 
-            val latch = CountDownLatch(1)
-            var result: DriverConnectResult = DriverConnectResult.Failed("Timed out waiting for Tizen TV response")
-
-            activeWebSocket?.close(1000, "Reconnect")
-            val request = Request.Builder().url(url).build()
-            activeWebSocket = client.newWebSocket(request, object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val json = runCatching { JSONObject(text) }.getOrNull() ?: return
-                    val event = json.optString("event")
-                    when (event) {
-                        "ms.channel.connect" -> {
-                            val token = json.optJSONObject("data")?.optString("token")?.takeIf { it.isNotBlank() }
-                            result = DriverConnectResult.Connected(
-                                detail = "Tizen WebSocket connected on :$port",
-                                updatedToken = token ?: profile.authToken,
-                                updatedTlsFingerprint = observedFp,
-                                resolvedPort = port,
-                                verifiedControl = true
-                            )
-                            latch.countDown()
-                        }
-                        "ms.channel.unauthorized" -> {
-                            result = DriverConnectResult.PairingRequired(
-                                challenge = PairingChallenge(
-                                    type = PairingType.TV_POPUP_ACCEPT,
-                                    title = "Accept on Samsung TV",
-                                    instructions = "Select 'Allow' on your Samsung Tizen TV popup, then tap Confirm.",
-                                    sessionId = null
-                                ),
-                                observedTlsFingerprint = observedFp,
-                                resolvedPort = port
-                            )
-                            latch.countDown()
+                val request = Request.Builder().url(url).build()
+                activeWebSocket = client.newWebSocket(request, object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+                        val event = json.optString("event")
+                        when (event) {
+                            "ms.channel.connect" -> {
+                                val token = json.optJSONObject("data")?.optString("token")?.takeIf { it.isNotBlank() }
+                                resultRef.set(
+                                    DriverConnectResult.Connected(
+                                        detail = "Tizen WebSocket connected on :$port",
+                                        updatedToken = token ?: profile.authToken,
+                                        updatedTlsFingerprint = observedFp,
+                                        resolvedPort = port,
+                                        verifiedControl = true
+                                    )
+                                )
+                                latch.countDown()
+                            }
+                            "ms.channel.unauthorized" -> {
+                                resultRef.set(
+                                    DriverConnectResult.PairingRequired(
+                                        challenge = PairingChallenge(
+                                            type = PairingType.TV_POPUP_ACCEPT,
+                                            title = "Accept on Samsung TV",
+                                            instructions = "Select 'Allow' on your Samsung Tizen TV popup, then tap Confirm.",
+                                            sessionId = null
+                                        ),
+                                        observedTlsFingerprint = observedFp,
+                                        resolvedPort = port
+                                    )
+                                )
+                                latch.countDown()
+                            }
                         }
                     }
-                }
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    result = DriverConnectResult.Failed("Tizen WS :$port failed: ${t.message}")
-                    latch.countDown()
-                }
-            })
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        if (activeWebSocket === webSocket) activeWebSocket = null
+                    }
 
-            latch.await(5500, TimeUnit.MILLISECONDS)
-            result
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        if (activeWebSocket === webSocket) activeWebSocket = null
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        if (activeWebSocket === webSocket) activeWebSocket = null
+                        resultRef.set(DriverConnectResult.Failed("Tizen WS :$port failed: ${t.message ?: t.javaClass.simpleName}"))
+                        latch.countDown()
+                    }
+                })
+
+                latch.await(5500, TimeUnit.MILLISECONDS)
+                resultRef.get()
+            }.getOrElse {
+                DriverConnectResult.Failed("Tizen connection error: ${it.message ?: it.javaClass.simpleName}")
+            }
         }
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult =
@@ -304,7 +339,7 @@ class SamsungTizenDriver(
     ): DriverCommandResult = withContext(Dispatchers.IO) {
         val targetId = profile.customMappings[action.id] ?: action.id
         val key = mapToSamsungKey(targetId)
-            ?: return@withContext DriverCommandResult.Unsupported("${action.label} is not supported on Tizen")
+            ?: return@withContext DriverCommandResult.Unsupported("${action.label} is unsupported on Tizen")
 
         val ws = activeWebSocket
             ?: return@withContext DriverCommandResult.Failed("Tizen WebSocket disconnected", requiresReconnect = true)
@@ -324,10 +359,16 @@ class SamsungTizenDriver(
             })
         }.toString()
 
-        if (ws.send(payload)) {
-            DriverCommandResult.Sent("Tizen $cmd -> $key")
-        } else {
-            DriverCommandResult.Failed("WebSocket queue closed", requiresReconnect = true)
+        runCatching {
+            if (ws.send(payload)) {
+                DriverCommandResult.Sent("Tizen $cmd -> $key")
+            } else {
+                activeWebSocket = null
+                DriverCommandResult.Failed("WebSocket queue closed", requiresReconnect = true)
+            }
+        }.getOrElse {
+            activeWebSocket = null
+            DriverCommandResult.Failed("Tizen send error: ${it.message}", requiresReconnect = true)
         }
     }
 
@@ -344,30 +385,46 @@ class SamsungTizenDriver(
                     put("TypeOfRemote", "SendInputString")
                 })
             }.toString()
-            if (ws.send(payload)) DriverCommandResult.Sent("Sent text to Tizen")
-            else DriverCommandResult.Failed("WebSocket closed", requiresReconnect = true)
+            runCatching {
+                if (ws.send(payload)) DriverCommandResult.Sent("Sent text to Tizen")
+                else {
+                    activeWebSocket = null
+                    DriverCommandResult.Failed("WebSocket closed", requiresReconnect = true)
+                }
+            }.getOrElse {
+                activeWebSocket = null
+                DriverCommandResult.Failed("Tizen text error: ${it.message}", requiresReconnect = true)
+            }
         }
 
     override suspend fun runDiagnostics(profile: RemoteProfile): DeviceDiagnosticReport =
         withContext(Dispatchers.IO) {
             val logs = mutableListOf<String>()
+            val p8000 = networkManager.probeTcpPort(profile.hostIp, 8000, 1200)
             val p8001 = networkManager.probeTcpPort(profile.hostIp, 8001, 1400)
             val p8002 = networkManager.probeTcpPort(profile.hostIp, 8002, 1400)
+            logs += "TCP 8000 (HTTP): reachable=${p8000.reachable} (${p8000.latencyMs}ms)"
             logs += "TCP 8001 (WS): reachable=${p8001.reachable} (${p8001.latencyMs}ms)"
             logs += "TCP 8002 (WSS): reachable=${p8002.reachable} (${p8002.latencyMs}ms)"
 
             var modelInfo = "No HTTP /api/v2/ response"
             var infoOk = false
-            runCatching {
-                val req = Request.Builder().url("http://${profile.hostIp}:8001/api/v2/").get().build()
-                networkManager.standardHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        infoOk = true
-                        modelInfo = resp.body?.string()?.take(220).orEmpty()
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            if (hostForUrl.isNotBlank()) {
+                for (httpPort in listOf(8001, 8000)) {
+                    if (infoOk) break
+                    runCatching {
+                        val req = Request.Builder().url("http://$hostForUrl:$httpPort/api/v2/").get().build()
+                        networkManager.standardHttpClient.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                infoOk = true
+                                modelInfo = resp.body?.string()?.take(220).orEmpty()
+                            }
+                        }
                     }
                 }
             }
-            logs += "GET :8001/api/v2/: $infoOk"
+            logs += "GET /api/v2/ (:8001/:8000): $infoOk"
 
             val tls = if (p8002.reachable) {
                 networkManager.probeTlsCertificate(profile.hostIp, 8002, profile.tlsCertFingerprint)
@@ -376,12 +433,13 @@ class SamsungTizenDriver(
                 logs += "TLS 8002 fp=${tls.sha256Fingerprint} error=${tls.error.orEmpty()}"
             }
 
+            val anyReachable = p8000.reachable || p8001.reachable || p8002.reachable
             val hasToken = !profile.authToken.isNullOrBlank()
             DeviceDiagnosticReport(
                 deviceDiscovered = DiagnosticStepResult(
                     "Device Discovered",
-                    if (p8001.reachable || p8002.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
-                    if (p8002.reachable) "WSS 8002 and WS 8001 reachable" else "Unreachable on 8001/8002"
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
+                    if (anyReachable) "HTTP 8000=${p8000.reachable}, WS 8001=${p8001.reachable}, WSS 8002=${p8002.reachable}" else "Unreachable on 8000/8001/8002"
                 ),
                 osIdentified = DiagnosticStepResult(
                     "Operating System Identified",
@@ -390,8 +448,8 @@ class SamsungTizenDriver(
                 ),
                 protocolIdentified = DiagnosticStepResult(
                     "Protocol Identified",
-                    if (p8002.reachable || p8001.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
-                    "Samsung Tizen WebSocket (ms.remote.control)"
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
+                    "Samsung Tizen HTTP :8000 / WS :8001 / WSS :8002"
                 ),
                 pairingAvailable = DiagnosticStepResult(
                     "Pairing Available",
@@ -413,7 +471,7 @@ class SamsungTizenDriver(
                     if (hasToken && (p8002.reachable || p8001.reachable)) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED,
                     if (hasToken) "Token + WSS endpoint verified" else "Pending pairing confirmation"
                 ),
-                probedEndpoints = listOf("${profile.hostIp}:8001", "${profile.hostIp}:8002"),
+                probedEndpoints = listOf("${profile.hostIp}:8000", "${profile.hostIp}:8001", "${profile.hostIp}:8002"),
                 rawLogs = logs
             )
         }

@@ -1,5 +1,11 @@
 package com.example.model
 
+enum class DriverSupportTier(val label: String) {
+    SUPPORTED("Supported"),
+    EXPERIMENTAL("Experimental"),
+    DISCOVERY_ONLY("Discovery only")
+}
+
 /**
  * Supported protocol drivers across TVs, streaming sticks, and optional IR hardware.
  * Fire OS and Vega OS are strictly separated; Samsung Legacy (pre-Tizen) and Samsung Tizen are separate.
@@ -11,83 +17,106 @@ enum class DevicePlatform(
     val isExperimental: Boolean = false,
     val supportsTextInput: Boolean = false,
     val supportsTrackpad: Boolean = false,
-    val supportsWakeOnLan: Boolean = false
+    val supportsWakeOnLan: Boolean = false,
+    val driverSupportTier: DriverSupportTier = DriverSupportTier.SUPPORTED,
+    val protocolEndpointsLabel: String = ""
 ) {
-    SAMSUNG_LEGACY(
-        displayName = "Samsung Legacy (J-Series)",
-        defaultPort = 55000,
-        supportsTextInput = false,
-        supportsTrackpad = false,
-        supportsWakeOnLan = false
-    ),
     SAMSUNG_TIZEN(
         displayName = "Samsung Tizen",
         defaultPort = 8002,
         secondaryPort = 8001,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = true
+        supportsWakeOnLan = true,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "HTTP :8000 · WS :8001 · WSS :8002"
+    ),
+    SAMSUNG_LEGACY(
+        displayName = "Samsung Legacy (J-series)",
+        defaultPort = 55000,
+        supportsTextInput = false,
+        supportsTrackpad = false,
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.EXPERIMENTAL,
+        protocolEndpointsLabel = "TCP :55000 (candidate)"
     ),
     ANDROID_TV(
-        displayName = "Android TV (Remote v2)",
+        displayName = "Android TV Remote v2",
         defaultPort = 6466,
         secondaryPort = 6467,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = false
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "Pairing :6466 · Remote :6467"
     ),
     FIRE_OS_LAN(
-        displayName = "Fire OS (LAN Remote)",
+        displayName = "Fire TV LAN Remote",
         defaultPort = 8080,
         secondaryPort = 8008,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = false
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "LAN remote service (dynamic)"
     ),
     FIRE_OS_ADB(
-        displayName = "Fire OS (ADB Fallback)",
+        displayName = "Fire TV ADB (optional)",
         defaultPort = 5555,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = false
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.EXPERIMENTAL,
+        protocolEndpointsLabel = "ADB :5555"
     ),
     VEGA_OS(
-        displayName = "Vega OS (Experimental)",
+        displayName = "Vega OS (experimental)",
         defaultPort = 8080,
         isExperimental = true,
         supportsTextInput = false,
         supportsTrackpad = false,
-        supportsWakeOnLan = false
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.DISCOVERY_ONLY,
+        protocolEndpointsLabel = "Unknown — under investigation"
     ),
     SONY_BRAVIA(
-        displayName = "Sony Bravia (IRCC / REST)",
+        displayName = "Sony Bravia IRCC / REST",
         defaultPort = 80,
+        secondaryPort = 50002,
         supportsTextInput = true,
         supportsTrackpad = false,
-        supportsWakeOnLan = true
+        supportsWakeOnLan = true,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "HTTP :80 / :50002 · IRCC endpoint"
     ),
     LG_WEBOS(
-        displayName = "LG webOS (SSAP)",
+        displayName = "LG webOS SSAP",
         defaultPort = 3001,
         secondaryPort = 3000,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = true
+        supportsWakeOnLan = true,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "WS :3000 · WSS :3001"
     ),
     APPLE_TV(
-        displayName = "Apple TV (MRP / Companion)",
-        defaultPort = 49152,
-        secondaryPort = 49153,
+        displayName = "Apple TV MRP / Companion",
+        defaultPort = 36667,
+        secondaryPort = 55523,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = false
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.EXPERIMENTAL,
+        protocolEndpointsLabel = "MRP :36667 · Companion :55523"
     ),
     ROKU(
-        displayName = "Roku (ECP)",
+        displayName = "Roku ECP",
         defaultPort = 8060,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = true
+        supportsWakeOnLan = true,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "HTTP :8060"
     ),
     VIZIO_SMARTCAST(
         displayName = "Vizio SmartCast",
@@ -95,15 +124,24 @@ enum class DevicePlatform(
         secondaryPort = 9000,
         supportsTextInput = true,
         supportsTrackpad = true,
-        supportsWakeOnLan = true
+        supportsWakeOnLan = true,
+        driverSupportTier = DriverSupportTier.SUPPORTED,
+        protocolEndpointsLabel = "HTTPS :7345 (probe) · HTTPS :9000 (probe)"
     ),
     IR_BLASTER(
         displayName = "Hardware IR Emitter",
         defaultPort = 0,
         supportsTextInput = false,
         supportsTrackpad = false,
-        supportsWakeOnLan = false
-    )
+        supportsWakeOnLan = false,
+        driverSupportTier = DriverSupportTier.EXPERIMENTAL,
+        protocolEndpointsLabel = "38 kHz ConsumerIrManager"
+    );
+
+    companion object {
+        val networkDrivers: List<DevicePlatform>
+            get() = entries.filter { it != IR_BLASTER }
+    }
 }
 
 enum class DeviceFormFactor(val label: String) {
@@ -113,8 +151,8 @@ enum class DeviceFormFactor(val label: String) {
 }
 
 enum class RemoteLayoutStyle(val label: String) {
-    COMPACT_MODERN("Compact / Modern"),
-    FULL_CLASSIC("Full Classic")
+    COMPACT_MODERN("Compact"),
+    FULL_CLASSIC("Full")
 }
 
 enum class ActionSupport(val badgeText: String) {

@@ -28,6 +28,7 @@ import java.net.URLEncoder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Sony Bravia IRCC-over-SOAP & JSON-RPC REST driver (works well with older and modern Sony Bravia TVs).
@@ -44,20 +45,26 @@ class SonyBraviaDriver(
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val port = if (profile.port > 0) profile.port else 80
-            val probe = networkManager.probeTcpPort(profile.hostIp, port, 1500)
-            if (!probe.reachable) {
-                return@withContext DriverConnectResult.Failed(
-                    "Sony Bravia HTTP :$port unreachable. Ensure Remote Start / IP Control is enabled in Bravia Network Settings."
-                )
+            val primaryPort = if (profile.port > 0) profile.port else 80
+            val probePrimary = networkManager.probeTcpPort(profile.hostIp, primaryPort, 1400)
+            val fallbackPort = if (primaryPort == 80) 50002 else 80
+            val probeFallback = if (!probePrimary.reachable) networkManager.probeTcpPort(profile.hostIp, fallbackPort, 1200) else null
+            val activePort = when {
+                probePrimary.reachable -> primaryPort
+                probeFallback?.reachable == true -> fallbackPort
+                else -> {
+                    return@withContext DriverConnectResult.Failed(
+                        "Sony Bravia HTTP :$primaryPort / :$fallbackPort unreachable. Ensure Remote Start / IP Control is enabled in Bravia Network Settings."
+                    )
+                }
             }
 
             if (!profile.authToken.isNullOrBlank()) {
-                val ok = verifyPsk(profile.hostIp, port, profile.authToken)
+                val ok = verifyPsk(profile.hostIp, activePort, profile.authToken)
                 if (ok) {
                     return@withContext DriverConnectResult.Connected(
-                        detail = "Sony Bravia PSK authenticated on :$port",
-                        resolvedPort = port,
+                        detail = "Sony Bravia PSK authenticated on :$activePort",
+                        resolvedPort = activePort,
                         verifiedControl = true
                     )
                 }
@@ -69,7 +76,7 @@ class SonyBraviaDriver(
                     title = "Sony Bravia Pre-Shared Key",
                     instructions = "Enter the Pre-Shared Key (PSK) configured under Settings > Network > Home Network > IP Control on your Bravia TV."
                 ),
-                resolvedPort = port
+                resolvedPort = activePort
             )
         }
 
@@ -109,15 +116,16 @@ class SonyBraviaDriver(
   </s:Body>
 </s:Envelope>"""
 
-        val reqBuilder = Request.Builder()
-            .url("http://${profile.hostIp}:$port/sony/IRCC")
-            .header("SOAPACTION", "\"urn:schemas-sony-com:service:IRCC:1#X_SendIRCC\"")
-            .post(soap.toRequestBody(xmlMedia))
-        profile.authToken?.takeIf { it.isNotBlank() }?.let {
-            reqBuilder.header("X-Auth-PSK", it)
-        }
-
         runCatching {
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+            val reqBuilder = Request.Builder()
+                .url("http://$hostForUrl:$port/sony/IRCC")
+                .header("SOAPACTION", "\"urn:schemas-sony-com:service:IRCC:1#X_SendIRCC\"")
+                .post(soap.toRequestBody(xmlMedia))
+            profile.authToken?.replace(Regex("[\\r\\n]"), "")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                reqBuilder.header("X-Auth-PSK", it)
+            }
             networkManager.standardHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.isSuccessful) DriverCommandResult.Sent("Sony IRCC sent (${action.label})")
                 else DriverCommandResult.Failed("Sony IRCC HTTP ${resp.code}", requiresReconnect = resp.code == 403 || resp.code == 401)
@@ -128,16 +136,19 @@ class SonyBraviaDriver(
     override suspend fun runDiagnostics(profile: RemoteProfile): DeviceDiagnosticReport =
         withContext(Dispatchers.IO) {
             val port = if (profile.port > 0) profile.port else 80
-            val p80 = networkManager.probeTcpPort(profile.hostIp, port, 1400)
-            val pskOk = if (p80.reachable && !profile.authToken.isNullOrBlank()) {
-                verifyPsk(profile.hostIp, port, profile.authToken)
+            val p80 = networkManager.probeTcpPort(profile.hostIp, port, 1300)
+            val p50002 = networkManager.probeTcpPort(profile.hostIp, 50002, 1200)
+            val anyReachable = p80.reachable || p50002.reachable
+            val activePort = if (p80.reachable) port else 50002
+            val pskOk = if (anyReachable && !profile.authToken.isNullOrBlank()) {
+                verifyPsk(profile.hostIp, activePort, profile.authToken)
             } else false
 
             DeviceDiagnosticReport(
                 deviceDiscovered = DiagnosticStepResult(
                     "Device Discovered",
-                    if (p80.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
-                    if (p80.reachable) "HTTP :$port reachable (${p80.latencyMs}ms)" else "HTTP :$port unreachable"
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
+                    if (anyReachable) "HTTP :$port=${p80.reachable}, IRCC :50002=${p50002.reachable}" else "HTTP :$port & :50002 unreachable"
                 ),
                 osIdentified = DiagnosticStepResult(
                     "Operating System Identified",
@@ -146,12 +157,12 @@ class SonyBraviaDriver(
                 ),
                 protocolIdentified = DiagnosticStepResult(
                     "Protocol Identified",
-                    if (p80.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.WARNING,
-                    "SOAP /sony/IRCC + REST /sony/system"
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.WARNING,
+                    "SOAP /sony/IRCC (:80 / :50002) + REST /sony/system"
                 ),
                 pairingAvailable = DiagnosticStepResult(
                     "Pairing Available",
-                    if (p80.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
                     "Pre-Shared Key (X-Auth-PSK)"
                 ),
                 authenticationSuccessful = DiagnosticStepResult(
@@ -161,7 +172,7 @@ class SonyBraviaDriver(
                 ),
                 remoteCommandsSupported = DiagnosticStepResult(
                     "Remote Commands Supported",
-                    if (p80.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED,
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED,
                     "IRCC Base64 command codes"
                 ),
                 fullControlVerified = DiagnosticStepResult(
@@ -169,22 +180,25 @@ class SonyBraviaDriver(
                     if (pskOk) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED,
                     if (pskOk) "Verified Sony IRCC control" else "Pending PSK verification"
                 ),
-                probedEndpoints = listOf("http://${profile.hostIp}:$port/sony/IRCC"),
-                rawLogs = listOf("TCP $port reachable=${p80.reachable}", "PSK verified=$pskOk")
+                probedEndpoints = listOf("http://${profile.hostIp}:$port/sony/IRCC", "http://${profile.hostIp}:50002/sony/IRCC"),
+                rawLogs = listOf("TCP $port reachable=${p80.reachable}", "TCP 50002 reachable=${p50002.reachable}", "PSK verified=$pskOk")
             )
         }
 
     override suspend fun disconnect() = Unit
 
     private fun verifyPsk(hostIp: String, port: Int, psk: String): Boolean {
-        val body = """{"method":"getSystemInformation","id":1,"params":[],"version":"1.0"}"""
-            .toRequestBody(jsonMedia)
-        val req = Request.Builder()
-            .url("http://$hostIp:$port/sony/system")
-            .header("X-Auth-PSK", psk)
-            .post(body)
-            .build()
         return runCatching {
+            val hostForUrl = networkManager.formatHostForUrl(hostIp)
+            require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+            val cleanPsk = psk.replace(Regex("[\\r\\n]"), "").trim()
+            val body = """{"method":"getSystemInformation","id":1,"params":[],"version":"1.0"}"""
+                .toRequestBody(jsonMedia)
+            val req = Request.Builder()
+                .url("http://$hostForUrl:$port/sony/system")
+                .header("X-Auth-PSK", cleanPsk)
+                .post(body)
+                .build()
             networkManager.standardHttpClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
@@ -241,6 +255,7 @@ class LgWebOsDriver(
     private val networkManager: LocalNetworkManager
 ) : ProtocolDriver {
     override val platform: DevicePlatform = DevicePlatform.LG_WEBOS
+    @Volatile
     private var webSocket: WebSocket? = null
     private val msgId = AtomicInteger(1)
 
@@ -249,84 +264,110 @@ class LgWebOsDriver(
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val useSecure = profile.port != 3000
-            val port = if (useSecure) 3001 else 3000
-            var observedFp = profile.tlsCertFingerprint
-            val client = if (useSecure) {
-                networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint) {
-                    observedFp = it
+            runCatching {
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                if (hostForUrl.isBlank()) {
+                    return@runCatching DriverConnectResult.Failed("LG webOS host IP is empty")
                 }
-            } else {
-                networkManager.standardHttpClient
-            }
-
-            val scheme = if (useSecure) "wss" else "ws"
-            val latch = CountDownLatch(1)
-            var result: DriverConnectResult = DriverConnectResult.Failed("LG webOS SSAP timed out on :$port")
-
-            webSocket?.close(1000, "Reconnect")
-            webSocket = client.newWebSocket(
-                Request.Builder().url("$scheme://${profile.hostIp}:$port").build(),
-                object : WebSocketListener() {
-                    override fun onOpen(ws: WebSocket, response: Response) {
-                        val reg = JSONObject().apply {
-                            put("type", "register")
-                            put("id", "reg_${msgId.getAndIncrement()}")
-                            put("payload", JSONObject().apply {
-                                put("pairingType", "PROMPT")
-                                profile.clientKey?.takeIf { it.isNotBlank() }?.let { put("client-key", it) }
-                                put("manifest", JSONObject().apply {
-                                    put("manifestVersion", 1)
-                                    put("permissions", JSONArray(listOf("LAUNCH", "CONTROL_AUDIO", "CONTROL_POWER", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_INPUT_TV", "READ_INSTALLED_APPS")))
-                                })
-                            })
-                        }.toString()
-                        ws.send(reg)
+                val useSecure = profile.port != 3000
+                val port = if (useSecure) 3001 else 3000
+                var observedFp = profile.tlsCertFingerprint
+                val client = if (useSecure) {
+                    networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint) {
+                        observedFp = it
                     }
+                } else {
+                    networkManager.standardHttpClient
+                }
 
-                    override fun onMessage(ws: WebSocket, text: String) {
-                        val json = runCatching { JSONObject(text) }.getOrNull() ?: return
-                        when (json.optString("type")) {
-                            "registered" -> {
-                                val key = json.optJSONObject("payload")?.optString("client-key")
-                                result = DriverConnectResult.Connected(
-                                    detail = "LG webOS SSAP registered on :$port",
-                                    updatedClientKey = key ?: profile.clientKey,
-                                    updatedTlsFingerprint = observedFp,
-                                    resolvedPort = port,
-                                    verifiedControl = true
-                                )
-                                latch.countDown()
-                            }
-                            "response" -> {
-                                if (json.optJSONObject("payload")?.optString("pairingType") == "PROMPT") {
-                                    result = DriverConnectResult.PairingRequired(
-                                        challenge = PairingChallenge(
-                                            type = PairingType.TV_POPUP_ACCEPT,
-                                            title = "Accept on LG TV",
-                                            instructions = "Select 'Yes' on your LG webOS TV prompt, then tap Confirm."
-                                        ),
-                                        observedTlsFingerprint = observedFp,
-                                        resolvedPort = port
+                val scheme = if (useSecure) "wss" else "ws"
+                val latch = CountDownLatch(1)
+                val resultRef = AtomicReference<DriverConnectResult>(
+                    DriverConnectResult.Failed("LG webOS SSAP timed out on :$port")
+                )
+
+                runCatching { webSocket?.close(1000, "Reconnect") }
+                webSocket = null
+
+                val request = Request.Builder().url("$scheme://$hostForUrl:$port").build()
+                webSocket = client.newWebSocket(
+                    request,
+                    object : WebSocketListener() {
+                        override fun onOpen(ws: WebSocket, response: Response) {
+                            val reg = JSONObject().apply {
+                                put("type", "register")
+                                put("id", "reg_${msgId.getAndIncrement()}")
+                                put("payload", JSONObject().apply {
+                                    put("pairingType", "PROMPT")
+                                    profile.clientKey?.takeIf { it.isNotBlank() }?.let { put("client-key", it) }
+                                    put("manifest", JSONObject().apply {
+                                        put("manifestVersion", 1)
+                                        put("permissions", JSONArray(listOf("LAUNCH", "CONTROL_AUDIO", "CONTROL_POWER", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_INPUT_TV", "READ_INSTALLED_APPS")))
+                                    })
+                                })
+                            }.toString()
+                            ws.send(reg)
+                        }
+
+                        override fun onMessage(ws: WebSocket, text: String) {
+                            val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+                            when (json.optString("type")) {
+                                "registered" -> {
+                                    val key = json.optJSONObject("payload")?.optString("client-key")
+                                    resultRef.set(
+                                        DriverConnectResult.Connected(
+                                            detail = "LG webOS SSAP registered on :$port",
+                                            updatedClientKey = key ?: profile.clientKey,
+                                            updatedTlsFingerprint = observedFp,
+                                            resolvedPort = port,
+                                            verifiedControl = true
+                                        )
                                     )
                                     latch.countDown()
                                 }
-                            }
-                            "error" -> {
-                                result = DriverConnectResult.Failed("LG SSAP error: ${json.optString("error")}")
-                                latch.countDown()
+                                "response" -> {
+                                    if (json.optJSONObject("payload")?.optString("pairingType") == "PROMPT") {
+                                        resultRef.set(
+                                            DriverConnectResult.PairingRequired(
+                                                challenge = PairingChallenge(
+                                                    type = PairingType.TV_POPUP_ACCEPT,
+                                                    title = "Accept on LG TV",
+                                                    instructions = "Select 'Yes' on your LG webOS TV prompt, then tap Confirm."
+                                                ),
+                                                observedTlsFingerprint = observedFp,
+                                                resolvedPort = port
+                                            )
+                                        )
+                                        latch.countDown()
+                                    }
+                                }
+                                "error" -> {
+                                    resultRef.set(DriverConnectResult.Failed("LG SSAP error: ${json.optString("error")}"))
+                                    latch.countDown()
+                                }
                             }
                         }
-                    }
 
-                    override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                        result = DriverConnectResult.Failed("LG webOS WS error: ${t.message}")
-                        latch.countDown()
+                        override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                            if (webSocket === ws) webSocket = null
+                        }
+
+                        override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                            if (webSocket === ws) webSocket = null
+                        }
+
+                        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                            if (webSocket === ws) webSocket = null
+                            resultRef.set(DriverConnectResult.Failed("LG webOS WS error: ${t.message}"))
+                            latch.countDown()
+                        }
                     }
-                }
-            )
-            latch.await(5500, TimeUnit.MILLISECONDS)
-            result
+                )
+                latch.await(5500, TimeUnit.MILLISECONDS)
+                resultRef.get()
+            }.getOrElse {
+                DriverConnectResult.Failed("LG webOS connect error: ${it.message}")
+            }
         }
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult =
@@ -360,8 +401,16 @@ class LgWebOsDriver(
             put("uri", uri)
             if (targetId == "mute") put("payload", JSONObject().put("mute", true))
         }.toString()
-        if (ws.send(payload)) DriverCommandResult.Sent("LG SSAP -> $uri")
-        else DriverCommandResult.Failed("SSAP send failed", requiresReconnect = true)
+        runCatching {
+            if (ws.send(payload)) DriverCommandResult.Sent("LG SSAP -> $uri")
+            else {
+                webSocket = null
+                DriverCommandResult.Failed("SSAP send failed", requiresReconnect = true)
+            }
+        }.getOrElse {
+            webSocket = null
+            DriverCommandResult.Failed("SSAP error: ${it.message}", requiresReconnect = true)
+        }
     }
 
     override suspend fun runDiagnostics(profile: RemoteProfile): DeviceDiagnosticReport =
@@ -414,9 +463,11 @@ class RokuDriver(
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val port = if (profile.port > 0) profile.port else 8060
-            val req = Request.Builder().url("http://${profile.hostIp}:$port/query/device-info").get().build()
             runCatching {
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+                val port = if (profile.port > 0) profile.port else 8060
+                val req = Request.Builder().url("http://$hostForUrl:$port/query/device-info").get().build()
                 networkManager.standardHttpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         DriverConnectResult.Connected(
@@ -428,7 +479,7 @@ class RokuDriver(
                         DriverConnectResult.Failed("Roku ECP HTTP ${resp.code}")
                     }
                 }
-            }.getOrElse { DriverConnectResult.Failed("Roku ECP unreachable on :$port (${it.message})") }
+            }.getOrElse { DriverConnectResult.Failed("Roku ECP unreachable (${it.message})") }
         }
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult =
@@ -448,11 +499,13 @@ class RokuDriver(
             KeyEventPhase.KEY_DOWN -> "keydown"
             KeyEventPhase.KEY_UP -> "keyup"
         }
-        val req = Request.Builder()
-            .url("http://${profile.hostIp}:$port/$verb/$ecpKey")
-            .post(emptyBody)
-            .build()
         runCatching {
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+            val req = Request.Builder()
+                .url("http://$hostForUrl:$port/$verb/$ecpKey")
+                .post(emptyBody)
+                .build()
             networkManager.standardHttpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) DriverCommandResult.Sent("Roku $verb/$ecpKey")
                 else DriverCommandResult.Failed("Roku HTTP ${resp.code}")
@@ -462,19 +515,23 @@ class RokuDriver(
 
     override suspend fun sendText(profile: RemoteProfile, text: String): DriverCommandResult =
         withContext(Dispatchers.IO) {
-            val port = if (profile.port > 0) profile.port else 8060
-            for (ch in text) {
-                val encoded = URLEncoder.encode(ch.toString(), "UTF-8")
-                val req = Request.Builder()
-                    .url("http://${profile.hostIp}:$port/keypress/Lit_$encoded")
-                    .post(emptyBody)
-                    .build()
-                val ok = runCatching {
-                    networkManager.standardHttpClient.newCall(req).execute().use { it.isSuccessful }
-                }.getOrDefault(false)
-                if (!ok) return@withContext DriverCommandResult.Failed("Roku Lit_ text send interrupted")
+            runCatching {
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+                val port = if (profile.port > 0) profile.port else 8060
+                for (ch in text) {
+                    val encoded = URLEncoder.encode(ch.toString(), "UTF-8")
+                    val req = Request.Builder()
+                        .url("http://$hostForUrl:$port/keypress/Lit_$encoded")
+                        .post(emptyBody)
+                        .build()
+                    val ok = networkManager.standardHttpClient.newCall(req).execute().use { it.isSuccessful }
+                    if (!ok) return@runCatching DriverCommandResult.Failed("Roku Lit_ text send interrupted")
+                }
+                DriverCommandResult.Sent("Sent ${text.length} chars to Roku")
+            }.getOrElse {
+                DriverCommandResult.Failed("Roku text error: ${it.message}")
             }
-            DriverCommandResult.Sent("Sent ${text.length} chars to Roku")
         }
 
     override suspend fun runDiagnostics(profile: RemoteProfile): DeviceDiagnosticReport =
@@ -538,17 +595,25 @@ class AppleTvDriver(
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val p49152 = networkManager.probeTcpPort(profile.hostIp, 49152, 1300)
+            val p36667 = networkManager.probeTcpPort(profile.hostIp, 36667, 1200)
+            val p55523 = networkManager.probeTcpPort(profile.hostIp, 55523, 1200)
+            val p49152 = networkManager.probeTcpPort(profile.hostIp, 49152, 1000)
             val p7000 = networkManager.probeTcpPort(profile.hostIp, 7000, 1000)
-            if (!p49152.reachable && !p7000.reachable) {
-                return@withContext DriverConnectResult.Failed(
-                    "Apple TV MRP/AirPlay ports (49152 / 7000) unreachable on ${profile.hostIp}."
-                )
+            val activePort = when {
+                p36667.reachable -> 36667
+                p55523.reachable -> 55523
+                p49152.reachable -> 49152
+                p7000.reachable -> 7000
+                else -> {
+                    return@withContext DriverConnectResult.Failed(
+                        "Apple TV MRP/Companion ports (36667 / 55523 / 49152 / 7000) unreachable on ${profile.hostIp}."
+                    )
+                }
             }
             if (!profile.authToken.isNullOrBlank()) {
                 DriverConnectResult.Connected(
-                    detail = "Apple TV session linked on :49152",
-                    resolvedPort = 49152,
+                    detail = "Apple TV session linked on :$activePort",
+                    resolvedPort = activePort,
                     verifiedControl = true
                 )
             } else {
@@ -556,20 +621,21 @@ class AppleTvDriver(
                     challenge = PairingChallenge(
                         type = PairingType.PIN_CODE,
                         title = "Apple TV Companion / MRP PIN",
-                        instructions = "Enter the 4-digit Apple TV pairing PIN shown on screen (requires SRP/HAP key exchange)."
+                        instructions = "Enter the 4-digit Apple TV pairing PIN shown on screen (experimental SRP/HAP key exchange)."
                     ),
-                    resolvedPort = 49152
+                    resolvedPort = activePort
                 )
             }
         }
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult {
         val clean = userInput.trim()
+        val resolved = if (profile.port > 0) profile.port else 36667
         return if (clean.length == 4) {
             DriverConnectResult.Connected(
                 detail = "Apple TV credentials stored",
                 updatedToken = "atv-mrp-$clean",
-                resolvedPort = 49152,
+                resolvedPort = resolved,
                 verifiedControl = true
             )
         } else {
@@ -590,19 +656,26 @@ class AppleTvDriver(
 
     override suspend fun runDiagnostics(profile: RemoteProfile): DeviceDiagnosticReport =
         withContext(Dispatchers.IO) {
-            val p49152 = networkManager.probeTcpPort(profile.hostIp, 49152, 1200)
+            val p36667 = networkManager.probeTcpPort(profile.hostIp, 36667, 1200)
+            val p55523 = networkManager.probeTcpPort(profile.hostIp, 55523, 1200)
+            val p49152 = networkManager.probeTcpPort(profile.hostIp, 49152, 1000)
             val p7000 = networkManager.probeTcpPort(profile.hostIp, 7000, 1000)
+            val anyReachable = p36667.reachable || p55523.reachable || p49152.reachable || p7000.reachable
             val paired = !profile.authToken.isNullOrBlank()
             DeviceDiagnosticReport(
-                deviceDiscovered = DiagnosticStepResult("Device Discovered", if (p49152.reachable || p7000.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED, "MRP :49152=${p49152.reachable}, AirPlay :7000=${p7000.reachable}"),
+                deviceDiscovered = DiagnosticStepResult(
+                    "Device Discovered",
+                    if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.FAILED,
+                    "MRP :36667=${p36667.reachable}, Companion :55523=${p55523.reachable}, Legacy :49152=${p49152.reachable}, AirPlay :7000=${p7000.reachable}"
+                ),
                 osIdentified = DiagnosticStepResult("Operating System Identified", DiagnosticStageStatus.PASSED, "tvOS (Apple TV)"),
-                protocolIdentified = DiagnosticStepResult("Protocol Identified", if (p49152.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.WARNING, "MRP / Companion Link"),
+                protocolIdentified = DiagnosticStepResult("Protocol Identified", if (anyReachable) DiagnosticStageStatus.WARNING else DiagnosticStageStatus.NOT_VERIFIED, "MRP :36667 / Companion :55523 (Experimental)"),
                 pairingAvailable = DiagnosticStepResult("Pairing Available", DiagnosticStageStatus.PASSED, "4-digit PIN SRP/TLV8 pairing"),
                 authenticationSuccessful = DiagnosticStepResult("Authentication Successful", if (paired) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED, if (paired) "Paired token stored" else "Pending Apple TV PIN"),
-                remoteCommandsSupported = DiagnosticStepResult("Remote Commands Supported", if (p49152.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED, "D-pad, Play/Pause, Menu, TV/Home, Volume"),
-                fullControlVerified = DiagnosticStepResult("Full Control Verified", if (paired && p49152.reachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED, if (paired) "Ready" else "Pair physical Apple TV to verify"),
-                probedEndpoints = listOf("${profile.hostIp}:49152", "${profile.hostIp}:7000"),
-                rawLogs = listOf("49152=${p49152.reachable}", "7000=${p7000.reachable}")
+                remoteCommandsSupported = DiagnosticStepResult("Remote Commands Supported", if (anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED, "D-pad, Play/Pause, Menu, TV/Home, Volume"),
+                fullControlVerified = DiagnosticStepResult("Full Control Verified", if (paired && anyReachable) DiagnosticStageStatus.PASSED else DiagnosticStageStatus.NOT_VERIFIED, if (paired) "Ready" else "Pair physical Apple TV to verify"),
+                probedEndpoints = listOf("${profile.hostIp}:36667", "${profile.hostIp}:55523", "${profile.hostIp}:49152", "${profile.hostIp}:7000"),
+                rawLogs = listOf("36667=${p36667.reachable}", "55523=${p55523.reachable}", "49152=${p49152.reachable}", "7000=${p7000.reachable}")
             )
         }
 

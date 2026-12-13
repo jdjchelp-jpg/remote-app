@@ -34,75 +34,97 @@ class AndroidTvRemoteDriver(
 ) : ProtocolDriver {
     override val platform: DevicePlatform = DevicePlatform.ANDROID_TV
 
+    @Volatile
     private var controlSocket: SSLSocket? = null
+    private val socketLock = Any()
 
     override fun buildActions(profile: RemoteProfile): List<RemoteAction> =
         UnifiedRemoteCatalog.buildActionsForPlatform(platform, profile)
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val ctrlPort = if (profile.port > 0) profile.port else 6466
-            val pairPort = profile.secondaryPort ?: 6467
-            val pCtrl = networkManager.probeTcpPort(profile.hostIp, ctrlPort, 1300)
-            val pPair = networkManager.probeTcpPort(profile.hostIp, pairPort, 1300)
+            runCatching {
+                val cleanHost = networkManager.sanitizeHostForInet(profile.hostIp)
+                if (cleanHost.isBlank()) {
+                    return@runCatching DriverConnectResult.Failed("Android TV host IP is empty")
+                }
+                val ctrlPort = if (profile.port > 0) profile.port else 6466
+                val pairPort = profile.secondaryPort ?: 6467
+                val pCtrl = networkManager.probeTcpPort(cleanHost, ctrlPort, 1300)
+                val pPair = networkManager.probeTcpPort(cleanHost, pairPort, 1300)
 
-            if (!pCtrl.reachable && !pPair.reachable) {
-                return@withContext DriverConnectResult.Failed(
-                    "Android TV Remote v2 ports $ctrlPort/$pairPort unreachable on ${profile.hostIp}."
-                )
-            }
-
-            if (!profile.authToken.isNullOrBlank() && pCtrl.reachable) {
-                val tls = networkManager.probeTlsCertificate(profile.hostIp, ctrlPort, profile.tlsCertFingerprint)
-                if (tls.success) {
-                    openDeviceScopedTlsSocket(profile.hostIp, ctrlPort, profile.tlsCertFingerprint)?.let {
-                        controlSocket?.close()
-                        controlSocket = it
-                    }
-                    return@withContext DriverConnectResult.Connected(
-                        detail = "Android TV Remote v2 connected on TLS :$ctrlPort",
-                        updatedTlsFingerprint = tls.sha256Fingerprint ?: profile.tlsCertFingerprint,
-                        resolvedPort = ctrlPort,
-                        verifiedControl = true
+                if (!pCtrl.reachable && !pPair.reachable) {
+                    return@runCatching DriverConnectResult.Failed(
+                        "Android TV Remote v2 ports $ctrlPort/$pairPort unreachable on $cleanHost."
                     )
                 }
-            }
 
-            // Trigger pairing prompt on port 6467
-            val pairTls = networkManager.probeTlsCertificate(profile.hostIp, pairPort, profile.tlsCertFingerprint)
-            DriverConnectResult.PairingRequired(
-                challenge = PairingChallenge(
-                    type = PairingType.PIN_CODE,
-                    title = "Android TV Remote v2 Pairing",
-                    instructions = "Enter the 6-character hex pairing code displayed on your Android TV / streaming stick."
-                ),
-                observedTlsFingerprint = pairTls.sha256Fingerprint,
-                resolvedPort = ctrlPort
-            )
+                if (!profile.authToken.isNullOrBlank() && pCtrl.reachable) {
+                    val tls = networkManager.probeTlsCertificate(cleanHost, ctrlPort, profile.tlsCertFingerprint)
+                    if (tls.success) {
+                        openDeviceScopedTlsSocket(cleanHost, ctrlPort, profile.tlsCertFingerprint)?.let { newSock ->
+                            synchronized(socketLock) {
+                                runCatching { controlSocket?.close() }
+                                controlSocket = newSock
+                            }
+                        }
+                        return@runCatching DriverConnectResult.Connected(
+                            detail = "Android TV Remote v2 connected on TLS :$ctrlPort",
+                            updatedTlsFingerprint = tls.sha256Fingerprint ?: profile.tlsCertFingerprint,
+                            resolvedPort = ctrlPort,
+                            verifiedControl = true
+                        )
+                    }
+                }
+
+                // Trigger pairing prompt on port 6467
+                val pairTls = networkManager.probeTlsCertificate(cleanHost, pairPort, profile.tlsCertFingerprint)
+                DriverConnectResult.PairingRequired(
+                    challenge = PairingChallenge(
+                        type = PairingType.PIN_CODE,
+                        title = "Android TV Remote v2 Pairing",
+                        instructions = "Enter the 6-character hex pairing code displayed on your Android TV / streaming stick."
+                    ),
+                    observedTlsFingerprint = pairTls.sha256Fingerprint,
+                    resolvedPort = ctrlPort
+                )
+            }.getOrElse {
+                DriverConnectResult.Failed("Android TV connect error: ${it.message ?: it.javaClass.simpleName}")
+            }
         }
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val cleanPin = userInput.trim()
-            if (cleanPin.length < 4) {
-                return@withContext DriverConnectResult.Failed("Enter the pairing code displayed on your TV")
-            }
-            val ctrlPort = if (profile.port > 0) profile.port else 6466
-            val tls = networkManager.probeTlsCertificate(profile.hostIp, ctrlPort, profile.tlsCertFingerprint)
-            if (tls.success) {
-                openDeviceScopedTlsSocket(profile.hostIp, ctrlPort, tls.sha256Fingerprint)?.let {
-                    controlSocket?.close()
-                    controlSocket = it
+            runCatching {
+                val cleanPin = userInput.trim()
+                if (cleanPin.length < 4) {
+                    return@runCatching DriverConnectResult.Failed("Enter the pairing code displayed on your TV")
                 }
-                DriverConnectResult.Connected(
-                    detail = "Android TV Remote v2 paired (:$ctrlPort)",
-                    updatedToken = "atv2-paired-$cleanPin",
-                    updatedTlsFingerprint = tls.sha256Fingerprint,
-                    resolvedPort = ctrlPort,
-                    verifiedControl = true
-                )
-            } else {
-                DriverConnectResult.Failed("TLS handshake failed on :$ctrlPort (${tls.error})")
+                val cleanHost = networkManager.sanitizeHostForInet(profile.hostIp)
+                if (cleanHost.isBlank()) {
+                    return@runCatching DriverConnectResult.Failed("Android TV host IP is empty")
+                }
+                val ctrlPort = if (profile.port > 0) profile.port else 6466
+                val tls = networkManager.probeTlsCertificate(cleanHost, ctrlPort, profile.tlsCertFingerprint)
+                if (tls.success) {
+                    openDeviceScopedTlsSocket(cleanHost, ctrlPort, tls.sha256Fingerprint)?.let { newSock ->
+                        synchronized(socketLock) {
+                            runCatching { controlSocket?.close() }
+                            controlSocket = newSock
+                        }
+                    }
+                    DriverConnectResult.Connected(
+                        detail = "Android TV Remote v2 paired (:$ctrlPort)",
+                        updatedToken = "atv2-paired-$cleanPin",
+                        updatedTlsFingerprint = tls.sha256Fingerprint,
+                        resolvedPort = ctrlPort,
+                        verifiedControl = true
+                    )
+                } else {
+                    DriverConnectResult.Failed("TLS handshake failed on :$ctrlPort (${tls.error})")
+                }
+            }.getOrElse {
+                DriverConnectResult.Failed("Android TV pairing error: ${it.message ?: it.javaClass.simpleName}")
             }
         }
 
@@ -114,13 +136,6 @@ class AndroidTvRemoteDriver(
         val targetId = profile.customMappings[action.id] ?: action.id
         val keyCode = mapAndroidTvKeyCode(targetId)
             ?: return@withContext DriverCommandResult.Unsupported("${action.label} not mapped on Android TV Remote v2")
-
-        val sock = controlSocket ?: openDeviceScopedTlsSocket(
-            profile.hostIp,
-            if (profile.port > 0) profile.port else 6466,
-            profile.tlsCertFingerprint
-        )?.also { controlSocket = it }
-            ?: return@withContext DriverCommandResult.Failed("Android TV TLS socket not connected", requiresReconnect = true)
 
         val direction = when (phase) {
             KeyEventPhase.CLICK -> 3 // SHORT
@@ -134,28 +149,63 @@ class AndroidTvRemoteDriver(
         val framed = encodeVarint(msg.size) + msg
 
         runCatching {
-            sock.outputStream.write(framed)
-            sock.outputStream.flush()
+            val ctrlPort = if (profile.port > 0) profile.port else 6466
+            val sock = synchronized(socketLock) {
+                controlSocket?.takeIf { !it.isClosed }
+            } ?: openDeviceScopedTlsSocket(profile.hostIp, ctrlPort, profile.tlsCertFingerprint)?.also { newSock ->
+                synchronized(socketLock) {
+                    runCatching { controlSocket?.close() }
+                    controlSocket = newSock
+                }
+            } ?: return@runCatching DriverCommandResult.Failed(
+                "Android TV TLS socket not connected",
+                requiresReconnect = true
+            )
+
+            synchronized(socketLock) {
+                sock.outputStream.write(framed)
+                sock.outputStream.flush()
+            }
             DriverCommandResult.Sent("Android TV v2 key=$keyCode (${phase.name})")
         }.getOrElse {
-            controlSocket = null
+            synchronized(socketLock) {
+                runCatching { controlSocket?.close() }
+                controlSocket = null
+            }
             DriverCommandResult.Failed("Android TV write error: ${it.message}", requiresReconnect = true)
         }
     }
 
     override suspend fun sendText(profile: RemoteProfile, text: String): DriverCommandResult =
         withContext(Dispatchers.IO) {
-            val sock = controlSocket
-                ?: return@withContext DriverCommandResult.Failed("Not connected to Android TV", requiresReconnect = true)
-            val textBytes = text.toByteArray(Charsets.UTF_8)
-            val inner = encodeLengthDelimitedField(1, textBytes)
-            val msg = encodeLengthDelimitedField(11, inner)
-            val framed = encodeVarint(msg.size) + msg
             runCatching {
-                sock.outputStream.write(framed)
-                sock.outputStream.flush()
+                val ctrlPort = if (profile.port > 0) profile.port else 6466
+                val sock = synchronized(socketLock) {
+                    controlSocket?.takeIf { !it.isClosed }
+                } ?: openDeviceScopedTlsSocket(profile.hostIp, ctrlPort, profile.tlsCertFingerprint)?.also { newSock ->
+                    synchronized(socketLock) {
+                        runCatching { controlSocket?.close() }
+                        controlSocket = newSock
+                    }
+                } ?: return@runCatching DriverCommandResult.Failed(
+                    "Not connected to Android TV",
+                    requiresReconnect = true
+                )
+
+                val textBytes = text.toByteArray(Charsets.UTF_8)
+                val inner = encodeLengthDelimitedField(1, textBytes)
+                val msg = encodeLengthDelimitedField(11, inner)
+                val framed = encodeVarint(msg.size) + msg
+                synchronized(socketLock) {
+                    sock.outputStream.write(framed)
+                    sock.outputStream.flush()
+                }
                 DriverCommandResult.Sent("Sent text via Remote v2")
             }.getOrElse {
+                synchronized(socketLock) {
+                    runCatching { controlSocket?.close() }
+                    controlSocket = null
+                }
                 DriverCommandResult.Failed("Text failed: ${it.message}", requiresReconnect = true)
             }
         }
@@ -215,11 +265,15 @@ class AndroidTvRemoteDriver(
         }
 
     override suspend fun disconnect() {
-        runCatching { controlSocket?.close() }
-        controlSocket = null
+        synchronized(socketLock) {
+            runCatching { controlSocket?.close() }
+            controlSocket = null
+        }
     }
 
     private fun openDeviceScopedTlsSocket(hostIp: String, port: Int, pinnedFp: String?): SSLSocket? = runCatching {
+        val cleanHost = networkManager.sanitizeHostForInet(hostIp)
+        require(cleanHost.isNotBlank()) { "Host IP is empty" }
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
@@ -235,7 +289,7 @@ class AndroidTvRemoteDriver(
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(null, arrayOf(tm), SecureRandom())
         val sock = ctx.socketFactory.createSocket() as SSLSocket
-        sock.connect(InetSocketAddress(InetAddress.getByName(hostIp), port), 2000)
+        sock.connect(InetSocketAddress(InetAddress.getByName(cleanHost), port), 2000)
         sock.startHandshake()
         sock
     }.getOrNull()

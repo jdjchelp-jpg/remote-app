@@ -23,6 +23,7 @@ import com.example.protocol.DriverCommandResult
 import com.example.protocol.DriverConnectResult
 import com.example.protocol.ProtocolDriverRegistry
 import com.example.protocol.UnifiedRemoteCatalog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -145,12 +146,20 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectProfile(profileId: Long) {
         viewModelScope.launch {
-            driverRegistry.disconnectAll()
-            _connectionStatus.value = ConnectionStatus.Disconnected
-            prefs.setActiveProfileId(profileId)
-            val profile = repository.getProfile(profileId)
-            if (profile != null) {
-                connectProfile(profile)
+            try {
+                driverRegistry.disconnectAll()
+                _connectionStatus.value = ConnectionStatus.Disconnected
+                prefs.setActiveProfileId(profileId)
+                val profile = repository.getProfile(profileId)
+                if (profile != null) {
+                    connectProfile(profile)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                _connectionStatus.value = ConnectionStatus.Error(msg)
+                _lastFeedback.value = "Profile switch error: $msg"
             }
         }
     }
@@ -163,8 +172,14 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
             RemoteLayoutStyle.COMPACT_MODERN
         }
         viewModelScope.launch {
-            repository.updatePreferredLayout(active.id, next)
-            _lastFeedback.value = "Switched to ${next.label} layout"
+            try {
+                repository.updatePreferredLayout(active.id, next)
+                _lastFeedback.value = "Switched to ${next.label} layout"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Layout update error: ${t.message}"
+            }
         }
     }
 
@@ -184,42 +199,51 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         _connectionStatus.value = ConnectionStatus.Connecting("Connecting to ${profile.name} (${profile.hostIp})…")
-        val driver = driverRegistry.driverFor(profile.platform)
-        when (val result = driver.connect(profile)) {
-            is DriverConnectResult.Connected -> {
-                if (result.updatedToken != null || result.updatedClientKey != null || result.updatedTlsFingerprint != null) {
-                    repository.updateCredentials(
-                        profileId = profile.id,
+        try {
+            val driver = driverRegistry.driverFor(profile.platform)
+            when (val result = driver.connect(profile)) {
+                is DriverConnectResult.Connected -> {
+                    val merged = profile.copy(
                         authToken = result.updatedToken ?: profile.authToken,
                         clientKey = result.updatedClientKey ?: profile.clientKey,
-                        fingerprint = result.updatedTlsFingerprint ?: profile.tlsCertFingerprint
+                        tlsCertFingerprint = result.updatedTlsFingerprint ?: profile.tlsCertFingerprint,
+                        port = result.resolvedPort ?: profile.port,
+                        lastConnectedAtMs = System.currentTimeMillis()
                     )
+                    if (merged != profile) {
+                        repository.saveProfile(merged)
+                    }
+                    _connectionStatus.value = ConnectionStatus.Connected(result.detail, result.verifiedControl)
+                    _lastFeedback.value = result.detail
                 }
-                if (result.resolvedPort != null && result.resolvedPort != profile.port) {
-                    repository.saveProfile(profile.copy(port = result.resolvedPort))
-                }
-                _connectionStatus.value = ConnectionStatus.Connected(result.detail, result.verifiedControl)
-                _lastFeedback.value = result.detail
-            }
-            is DriverConnectResult.PairingRequired -> {
-                if (result.observedTlsFingerprint != null && result.observedTlsFingerprint != profile.tlsCertFingerprint) {
-                    repository.saveProfile(
-                        profile.copy(
-                            tlsCertFingerprint = result.observedTlsFingerprint,
-                            port = result.resolvedPort ?: profile.port
+                is DriverConnectResult.PairingRequired -> {
+                    val nextFp = result.observedTlsFingerprint ?: profile.tlsCertFingerprint
+                    val nextPort = result.resolvedPort ?: profile.port
+                    if (nextFp != profile.tlsCertFingerprint || nextPort != profile.port) {
+                        repository.saveProfile(
+                            profile.copy(
+                                tlsCertFingerprint = nextFp,
+                                port = nextPort
+                            )
                         )
-                    )
+                    }
+                    _connectionStatus.value = ConnectionStatus.PairingRequired(result.challenge)
                 }
-                _connectionStatus.value = ConnectionStatus.PairingRequired(result.challenge)
+                is DriverConnectResult.DiscoveredUncontrollable -> {
+                    _connectionStatus.value = ConnectionStatus.DiscoveredUncontrollable(result.reason)
+                    _lastFeedback.value = result.reason
+                }
+                is DriverConnectResult.Failed -> {
+                    _connectionStatus.value = ConnectionStatus.Error(result.reason)
+                    _lastFeedback.value = result.reason
+                }
             }
-            is DriverConnectResult.DiscoveredUncontrollable -> {
-                _connectionStatus.value = ConnectionStatus.DiscoveredUncontrollable(result.reason)
-                _lastFeedback.value = result.reason
-            }
-            is DriverConnectResult.Failed -> {
-                _connectionStatus.value = ConnectionStatus.Error(result.reason)
-                _lastFeedback.value = result.reason
-            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val msg = t.message ?: t.javaClass.simpleName
+            _connectionStatus.value = ConnectionStatus.Error("Connection error: $msg")
+            _lastFeedback.value = "Connection error: $msg"
         }
     }
 
@@ -227,27 +251,37 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
         val active = uiState.value.activeProfile ?: return
         viewModelScope.launch {
             _connectionStatus.value = ConnectionStatus.Connecting("Verifying pairing with ${active.name}…")
-            val driver = driverRegistry.driverFor(active.platform)
-            when (val res = driver.submitPairing(active, input)) {
-                is DriverConnectResult.Connected -> {
-                    repository.updateCredentials(
-                        profileId = active.id,
-                        authToken = res.updatedToken ?: active.authToken,
-                        clientKey = res.updatedClientKey ?: active.clientKey,
-                        fingerprint = res.updatedTlsFingerprint ?: active.tlsCertFingerprint
-                    )
-                    _connectionStatus.value = ConnectionStatus.Connected(res.detail, res.verifiedControl)
-                    _lastFeedback.value = res.detail
+            try {
+                val driver = driverRegistry.driverFor(active.platform)
+                when (val res = driver.submitPairing(active, input)) {
+                    is DriverConnectResult.Connected -> {
+                        val merged = active.copy(
+                            authToken = res.updatedToken ?: active.authToken,
+                            clientKey = res.updatedClientKey ?: active.clientKey,
+                            tlsCertFingerprint = res.updatedTlsFingerprint ?: active.tlsCertFingerprint,
+                            port = res.resolvedPort ?: active.port,
+                            lastConnectedAtMs = System.currentTimeMillis()
+                        )
+                        repository.saveProfile(merged)
+                        _connectionStatus.value = ConnectionStatus.Connected(res.detail, res.verifiedControl)
+                        _lastFeedback.value = res.detail
+                    }
+                    is DriverConnectResult.PairingRequired -> {
+                        _connectionStatus.value = ConnectionStatus.PairingRequired(res.challenge)
+                    }
+                    is DriverConnectResult.DiscoveredUncontrollable -> {
+                        _connectionStatus.value = ConnectionStatus.DiscoveredUncontrollable(res.reason)
+                    }
+                    is DriverConnectResult.Failed -> {
+                        _connectionStatus.value = ConnectionStatus.Error(res.reason)
+                    }
                 }
-                is DriverConnectResult.PairingRequired -> {
-                    _connectionStatus.value = ConnectionStatus.PairingRequired(res.challenge)
-                }
-                is DriverConnectResult.DiscoveredUncontrollable -> {
-                    _connectionStatus.value = ConnectionStatus.DiscoveredUncontrollable(res.reason)
-                }
-                is DriverConnectResult.Failed -> {
-                    _connectionStatus.value = ConnectionStatus.Error(res.reason)
-                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                _connectionStatus.value = ConnectionStatus.Error("Pairing error: $msg")
+                _lastFeedback.value = "Pairing error: $msg"
             }
         }
     }
@@ -259,16 +293,24 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
     fun sendAction(action: RemoteAction, phase: KeyEventPhase = KeyEventPhase.CLICK) {
         val active = uiState.value.activeProfile ?: return
         viewModelScope.launch {
-            val driver = driverRegistry.driverFor(active.platform)
-            when (val res = driver.sendAction(active, action, phase)) {
-                is DriverCommandResult.Sent -> _lastFeedback.value = res.detail
-                is DriverCommandResult.Unsupported -> _lastFeedback.value = res.reason
-                is DriverCommandResult.Failed -> {
-                    _lastFeedback.value = res.reason
-                    if (res.requiresReconnect) {
-                        _connectionStatus.value = ConnectionStatus.Error(res.reason)
+            try {
+                val driver = driverRegistry.driverFor(active.platform)
+                when (val res = driver.sendAction(active, action, phase)) {
+                    is DriverCommandResult.Sent -> _lastFeedback.value = res.detail
+                    is DriverCommandResult.Unsupported -> _lastFeedback.value = res.reason
+                    is DriverCommandResult.Failed -> {
+                        _lastFeedback.value = res.reason
+                        if (res.requiresReconnect) {
+                            _connectionStatus.value = ConnectionStatus.Error(res.reason)
+                        }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                _lastFeedback.value = "Command failed: $msg"
+                _connectionStatus.value = ConnectionStatus.Error(msg)
             }
         }
     }
@@ -279,12 +321,22 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
             .buildActions(hostTv)
             .firstOrNull { it.id == actionId } ?: return
         viewModelScope.launch {
-            val driver = driverRegistry.driverFor(hostTv.platform)
-            driver.connect(hostTv)
-            when (val res = driver.sendAction(hostTv, action, KeyEventPhase.CLICK)) {
-                is DriverCommandResult.Sent -> _lastFeedback.value = "Host TV (${hostTv.name}): ${res.detail}"
-                is DriverCommandResult.Unsupported -> _lastFeedback.value = "Host TV: ${res.reason}"
-                is DriverCommandResult.Failed -> _lastFeedback.value = "Host TV error: ${res.reason}"
+            try {
+                val driver = driverRegistry.driverFor(hostTv.platform)
+                val conn = driver.connect(hostTv)
+                if (conn is DriverConnectResult.Failed) {
+                    _lastFeedback.value = "Host TV (${hostTv.name}): ${conn.reason}"
+                    return@launch
+                }
+                when (val res = driver.sendAction(hostTv, action, KeyEventPhase.CLICK)) {
+                    is DriverCommandResult.Sent -> _lastFeedback.value = "Host TV (${hostTv.name}): ${res.detail}"
+                    is DriverCommandResult.Unsupported -> _lastFeedback.value = "Host TV: ${res.reason}"
+                    is DriverCommandResult.Failed -> _lastFeedback.value = "Host TV error: ${res.reason}"
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Host TV error: ${t.message ?: t.javaClass.simpleName}"
             }
         }
     }
@@ -293,11 +345,17 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
         val active = uiState.value.activeProfile ?: return
         if (text.isBlank()) return
         viewModelScope.launch {
-            val driver = driverRegistry.driverFor(active.platform)
-            when (val res = driver.sendText(active, text)) {
-                is DriverCommandResult.Sent -> _lastFeedback.value = res.detail
-                is DriverCommandResult.Unsupported -> _lastFeedback.value = res.reason
-                is DriverCommandResult.Failed -> _lastFeedback.value = res.reason
+            try {
+                val driver = driverRegistry.driverFor(active.platform)
+                when (val res = driver.sendText(active, text)) {
+                    is DriverCommandResult.Sent -> _lastFeedback.value = res.detail
+                    is DriverCommandResult.Unsupported -> _lastFeedback.value = res.reason
+                    is DriverCommandResult.Failed -> _lastFeedback.value = res.reason
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Text error: ${t.message ?: t.javaClass.simpleName}"
             }
         }
     }
@@ -325,51 +383,73 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
 
     fun probeManualIp(ip: String, platformHint: DevicePlatform?) {
         viewModelScope.launch {
-            _lastFeedback.value = "Probing $ip across TV & streaming protocols…"
-            val found = discoveryEngine.probeManualIp(ip.trim(), platformHint)
-            _lastFeedback.value = if (found.isEmpty()) {
-                "No known TV protocol ports answered on $ip"
-            } else {
-                "Found ${found.size} service candidate(s) on $ip"
+            try {
+                _lastFeedback.value = "Probing $ip across TV & streaming protocols…"
+                val found = discoveryEngine.probeManualIp(ip.trim(), platformHint)
+                _lastFeedback.value = if (found.isEmpty()) {
+                    "No known TV protocol ports answered on $ip"
+                } else {
+                    "Found ${found.size} service candidate(s) on $ip"
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Probe error: ${t.message ?: t.javaClass.simpleName}"
             }
         }
     }
 
     fun saveDiscoveredAsProfile(device: DiscoveredDevice) {
         viewModelScope.launch {
-            val existing = uiState.value.profiles.firstOrNull {
-                it.hostIp == device.hostIp && it.platform == device.platform
+            try {
+                val cleanHost = networkManager.sanitizeHostForInet(device.hostIp).ifBlank { device.hostIp.trim() }
+                val existing = uiState.value.profiles.firstOrNull {
+                    it.hostIp == cleanHost && it.platform == device.platform
+                }
+                val profile = (existing ?: RemoteProfile(
+                    name = device.friendlyName,
+                    platform = device.platform,
+                    formFactor = device.formFactor,
+                    hostIp = cleanHost,
+                    port = device.port,
+                    secondaryPort = device.secondaryPort,
+                    macAddress = device.macAddress.orEmpty(),
+                    modelName = device.modelName,
+                    tlsCertFingerprint = device.tlsFingerprintSha256,
+                    lastDiagnosticSummary = if (device.isControlConfirmed) "Discovered (${device.discoveryMethod.label})" else "Discovered only — control unverified"
+                )).copy(
+                    hostIp = cleanHost,
+                    port = device.port,
+                    modelName = device.modelName.ifBlank { existing?.modelName.orEmpty() }
+                )
+                val savedId = repository.saveProfile(profile)
+                prefs.setActiveProfileId(savedId)
+                _lastFeedback.value = "Saved profile '${profile.name}'"
+                connectProfile(profile.copy(id = savedId))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Save profile error: ${t.message ?: t.javaClass.simpleName}"
             }
-            val profile = (existing ?: RemoteProfile(
-                name = device.friendlyName,
-                platform = device.platform,
-                formFactor = device.formFactor,
-                hostIp = device.hostIp,
-                port = device.port,
-                secondaryPort = device.secondaryPort,
-                macAddress = device.macAddress.orEmpty(),
-                modelName = device.modelName,
-                tlsCertFingerprint = device.tlsFingerprintSha256,
-                lastDiagnosticSummary = if (device.isControlConfirmed) "Discovered (${device.discoveryMethod.label})" else "Discovered only — control unverified"
-            )).copy(
-                port = device.port,
-                modelName = device.modelName.ifBlank { existing?.modelName.orEmpty() }
-            )
-            val savedId = repository.saveProfile(profile)
-            prefs.setActiveProfileId(savedId)
-            _lastFeedback.value = "Saved profile '${profile.name}'"
-            connectProfile(profile.copy(id = savedId))
         }
     }
 
     fun saveProfile(profile: RemoteProfile, activate: Boolean = true) {
         viewModelScope.launch {
-            val savedId = repository.saveProfile(profile)
-            if (activate) {
-                prefs.setActiveProfileId(savedId)
-                connectProfile(profile.copy(id = savedId))
+            try {
+                val cleanHost = networkManager.sanitizeHostForInet(profile.hostIp).ifBlank { profile.hostIp.trim() }
+                val sanitized = profile.copy(hostIp = cleanHost)
+                val savedId = repository.saveProfile(sanitized)
+                if (activate) {
+                    prefs.setActiveProfileId(savedId)
+                    connectProfile(sanitized.copy(id = savedId))
+                }
+                _lastFeedback.value = "Saved '${sanitized.name}'"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Save profile error: ${t.message ?: t.javaClass.simpleName}"
             }
-            _lastFeedback.value = "Saved '${profile.name}'"
         }
     }
 
@@ -408,12 +488,21 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
             _diagnosticTitle.value = "${profile.name} (${profile.hostIp})"
             _isRunningDiagnostics.value = true
             _diagnosticReport.value = null
-            val report = driverRegistry.driverFor(profile.platform).runDiagnostics(profile)
-            _diagnosticReport.value = report
-            _isRunningDiagnostics.value = false
-            val summary = "${report.fullControlVerified.stageName}: ${report.fullControlVerified.status.name}"
-            if (profile.id != 0L) {
-                repository.updateDiagnosticSummary(profile.id, summary)
+            try {
+                val report = driverRegistry.driverFor(profile.platform).runDiagnostics(profile)
+                _diagnosticReport.value = report
+                val summary = "${report.fullControlVerified.stageName}: ${report.fullControlVerified.status.name}"
+                if (profile.id != 0L) {
+                    repository.updateDiagnosticSummary(profile.id, summary)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _lastFeedback.value = "Diagnostics error: ${t.message ?: t.javaClass.simpleName}"
+                _diagnosticReport.value = null
+                _diagnosticTitle.value = null
+            } finally {
+                _isRunningDiagnostics.value = false
             }
         }
     }

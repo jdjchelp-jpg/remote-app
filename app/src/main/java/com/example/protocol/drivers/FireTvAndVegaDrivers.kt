@@ -51,8 +51,13 @@ class FireTvLanDriver(
                 )
             }
 
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            if (hostForUrl.isBlank()) {
+                return@withContext DriverConnectResult.Failed("Fire TV host IP is empty")
+            }
+
             if (!profile.authToken.isNullOrBlank()) {
-                val verified = verifyLanSession(profile.hostIp, port, profile.authToken, profile.tlsCertFingerprint)
+                val verified = verifyLanSession(hostForUrl, profile.hostIp, port, profile.authToken, profile.tlsCertFingerprint)
                 if (verified) {
                     return@withContext DriverConnectResult.Connected(
                         detail = "Fire OS LAN Remote authenticated on :$port",
@@ -69,18 +74,19 @@ class FireTvLanDriver(
                 pinnedSha256 = profile.tlsCertFingerprint,
                 onObservedFingerprint = { observedFp = it }
             )
-            val body = JSONObject().apply {
-                put("friendlyName", "BeamRemote")
-                put("clientId", "beamremote-android")
-            }.toString().toRequestBody(jsonMedia)
-
-            val req = Request.Builder()
-                .url("https://${profile.hostIp}:$port/v1/FireTV/pin/display")
-                .header("X-Api-Key", "0987654321")
-                .post(body)
-                .build()
 
             val pinInitiated = runCatching {
+                val body = JSONObject().apply {
+                    put("friendlyName", "BeamRemote")
+                    put("clientId", "beamremote-android")
+                }.toString().toRequestBody(jsonMedia)
+
+                val req = Request.Builder()
+                    .url("https://$hostForUrl:$port/v1/FireTV/pin/display")
+                    .header("X-Api-Key", "0987654321")
+                    .post(body)
+                    .build()
+
                 client.newCall(req).execute().use { resp ->
                     observedPinSession = resp.header("X-Session-Id")
                     resp.isSuccessful || resp.code == 202 || resp.code == 401
@@ -114,29 +120,32 @@ class FireTvLanDriver(
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val port = if (profile.port > 0) profile.port else 8080
-            var observedFp = profile.tlsCertFingerprint
-            val client = networkManager.buildDeviceScopedHttpsClient(
-                expectedHostIp = profile.hostIp,
-                pinnedSha256 = profile.tlsCertFingerprint,
-                onObservedFingerprint = { observedFp = it }
-            )
-            val payload = JSONObject().apply {
-                put("pin", userInput.trim())
-                observedPinSession?.let { put("sessionId", it) }
-            }.toString().toRequestBody(jsonMedia)
-
-            val req = Request.Builder()
-                .url("https://${profile.hostIp}:$port/v1/FireTV/pin/verify")
-                .post(payload)
-                .build()
-
             runCatching {
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+                val port = if (profile.port > 0) profile.port else 8080
+                var observedFp = profile.tlsCertFingerprint
+                val client = networkManager.buildDeviceScopedHttpsClient(
+                    expectedHostIp = profile.hostIp,
+                    pinnedSha256 = profile.tlsCertFingerprint,
+                    onObservedFingerprint = { observedFp = it }
+                )
+                val payload = JSONObject().apply {
+                    put("pin", userInput.trim())
+                    observedPinSession?.let { put("sessionId", it) }
+                }.toString().toRequestBody(jsonMedia)
+
+                val req = Request.Builder()
+                    .url("https://$hostForUrl:$port/v1/FireTV/pin/verify")
+                    .post(payload)
+                    .build()
+
                 client.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (resp.isSuccessful) {
                         val token = runCatching { JSONObject(raw).optString("description") }
-                            .getOrNull()?.takeIf { it.isNotBlank() } ?: "firelan-${userInput.trim()}"
+                            .getOrNull()?.replace(Regex("[\\r\\n]"), "")?.trim()
+                            ?.takeIf { it.isNotBlank() } ?: "firelan-${userInput.trim()}"
                         DriverConnectResult.Connected(
                             detail = "Fire TV LAN PIN verified",
                             updatedToken = token,
@@ -162,7 +171,6 @@ class FireTvLanDriver(
         val cmd = mapFireLanKey(targetId)
             ?: return@withContext DriverCommandResult.Unsupported("${action.label} not supported on Fire OS LAN")
         val port = if (profile.port > 0) profile.port else 8080
-        val client = networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint)
 
         val actionPath = when (phase) {
             KeyEventPhase.CLICK -> "action=$cmd"
@@ -170,12 +178,16 @@ class FireTvLanDriver(
             KeyEventPhase.KEY_UP -> "action=$cmd&state=up"
         }
 
-        val reqBuilder = Request.Builder()
-            .url("https://${profile.hostIp}:$port/v1/FireTV?$actionPath")
-            .post("".toRequestBody(jsonMedia))
-        profile.authToken?.let { reqBuilder.header("X-Client-Token", it) }
-
         runCatching {
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+            val client = networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint)
+            val reqBuilder = Request.Builder()
+                .url("https://$hostForUrl:$port/v1/FireTV?$actionPath")
+                .post("".toRequestBody(jsonMedia))
+            profile.authToken?.replace(Regex("[\\r\\n]"), "")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                reqBuilder.header("X-Client-Token", it)
+            }
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.isSuccessful) {
                     DriverCommandResult.Sent("Fire LAN $cmd (${phase.name})")
@@ -190,17 +202,19 @@ class FireTvLanDriver(
 
     override suspend fun sendText(profile: RemoteProfile, text: String): DriverCommandResult =
         withContext(Dispatchers.IO) {
-            val port = if (profile.port > 0) profile.port else 8080
-            val client = networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint)
-            val body = JSONObject().put("text", text).toString().toRequestBody(jsonMedia)
-            val req = Request.Builder()
-                .url("https://${profile.hostIp}:$port/v1/FireTV/text")
-                .apply { profile.authToken?.let { header("X-Client-Token", it) } }
-                .post(body)
-                .build()
-
             runCatching {
-                client.newCall(req).execute().use { resp ->
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+                val port = if (profile.port > 0) profile.port else 8080
+                val client = networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint)
+                val body = JSONObject().put("text", text).toString().toRequestBody(jsonMedia)
+                val reqBuilder = Request.Builder()
+                    .url("https://$hostForUrl:$port/v1/FireTV/text")
+                    .post(body)
+                profile.authToken?.replace(Regex("[\\r\\n]"), "")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    reqBuilder.header("X-Client-Token", it)
+                }
+                client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful) DriverCommandResult.Sent("Text sent to Fire TV")
                     else DriverCommandResult.Failed("Fire LAN text HTTP ${resp.code}")
                 }
@@ -266,14 +280,15 @@ class FireTvLanDriver(
 
     override suspend fun disconnect() = Unit
 
-    private fun verifyLanSession(hostIp: String, port: Int, token: String, fp: String?): Boolean {
-        val client = networkManager.buildDeviceScopedHttpsClient(hostIp, fp)
-        val req = Request.Builder()
-            .url("https://$hostIp:$port/v1/FireTV/properties")
-            .header("X-Client-Token", token)
-            .get()
-            .build()
+    private fun verifyLanSession(hostForUrl: String, rawHost: String, port: Int, token: String, fp: String?): Boolean {
         return runCatching {
+            val client = networkManager.buildDeviceScopedHttpsClient(rawHost, fp)
+            val cleanToken = token.replace(Regex("[\\r\\n]"), "").trim()
+            val req = Request.Builder()
+                .url("https://$hostForUrl:$port/v1/FireTV/properties")
+                .header("X-Client-Token", cleanToken)
+                .get()
+                .build()
             client.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
@@ -416,8 +431,10 @@ class FireTvAdbDriver(
     override suspend fun disconnect() = Unit
 
     private fun sendAdbCnxnProbe(hostIp: String, port: Int): String = runCatching {
+        val cleanHost = networkManager.sanitizeHostForInet(hostIp)
+        require(cleanHost.isNotBlank()) { "Host IP is empty" }
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(InetAddress.getByName(hostIp), port), 1500)
+            socket.connect(InetSocketAddress(InetAddress.getByName(cleanHost), port), 1500)
             socket.soTimeout = 1500
             val payload = "host::BeamRemote\u0000".toByteArray(Charsets.UTF_8)
             var sum = 0

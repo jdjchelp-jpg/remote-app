@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --m3-primary: #006a6a;
+    --m3-on-primary: #ffffff;
+    --m3-primary-container: #6ff7f6;
+    --m3-on-primary-container: #002020;
+    --m3-secondary: #4a6366;
+    --m3-secondary-container: #cce8ea;
+    --m3-on-secondary-container: #051f22;
+    --m3-tertiary: #47597d;
+    --m3-tertiary-container: #dde1ff;
+    --m3-on-tertiary-container: #00174a;
+    --m3-error: #ba1a1a;
+    --m3-error-container: #ffdad6;
+    --m3-on-error-container: #410002;
+    --m3-success: #2e6b34;
+    --m3-success-container: #b6f2ba;
+    --m3-surface: #f4fbfa;
+    --m3-surface-dim: #d5dbda;
+    --m3-surface-container: #e9efee;
+    --m3-surface-container-high: #f3f9f8;
+    --m3-surface-container-highest: #eef4f3;
+    --m3-on-surface: #161d1d;
+    --m3-on-surface-variant: #3f4949;
+    --m3-outline: #6f7979;
+    --m3-outline-variant: #bfc8c8;
+  }
+
+  .dark {
+    --m3-primary: #4ddad9;
+    --m3-on-primary: #003737;
+    --m3-primary-container: #004f4f;
+    --m3-on-primary-container: #6ff7f6;
+    --m3-secondary: #b0cccf;
+    --m3-secondary-container: #324b4e;
+    --m3-on-secondary-container: #cce8ea;
+    --m3-tertiary: #b3c2eb;
+    --m3-tertiary-container: #2e4162;
+    --m3-on-tertiary-container: #dde1ff;
+    --m3-error: #ffb4ab;
+    --m3-error-container: #93000a;
+    --m3-on-error-container: #ffdad6;
+    --m3-success: #9bd49f;
+    --m3-success-container: #1d5224;
+    --m3-surface: #0e1515;
+    --m3-surface-dim: #0e1515;
+    --m3-surface-container: #1a2222;
+    --m3-surface-container-high: #242c2b;
+    --m3-surface-container-highest: #2f3736;
+    --m3-on-surface: #dce4e3;
+    --m3-on-surface-variant: #bfc8c8;
+    --m3-outline: #899392;
+    --m3-outline-variant: #3f4949;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--m3-surface);
+    color: var(--m3-on-surface);
+    font-family: 'Roboto', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height: 1.5;
+  }
+}
+
+@layer utilities {
+  .m3-surface {
+    background-color: var(--m3-surface);
+  }
+  .m3-surface-container {
+    background-color: var(--m3-surface-container);
+  }
+  .m3-surface-high {
+    background-color: var(--m3-surface-container-high);
+  }
+  .m3-surface-highest {
+    background-color: var(--m3-surface-container-highest);
+  }
+  .m3-on-surface {
+    color: var(--m3-on-surface);
+  }
+  .m3-on-surface-variant {
+    color: var(--m3-on-surface-variant);
+  }
+  .m3-outline {
+    border-color: var(--m3-outline-variant);
+  }
+  .m3-primary-bg {
+    background-color: var(--m3-primary);
+  }
+  .m3-primary-text {
+    color: var(--m3-primary);
+  }
+  .m3-filled-btn {
+    background-color: var(--m3-primary);
+    color: var(--m3-on-primary);
+  }
+  .m3-tonal-btn {
+    background-color: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+  .m3-elevated {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.24);
+  }
+  .m3-elevated-lg {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15), 0 2px 4px rgba(0, 0, 0, 0.1);
+  }
+  .m3-state {
+    transition: transform 120ms ease, filter 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  }
+  .m3-state:active {
+    transform: scale(0.96);
+    filter: brightness(0.92);
+  }
+  .m3-shape-xs { border-radius: 8px; }
+  .m3-shape-sm { border-radius: 12px; }
+  .m3-shape-md { border-radius: 16px; }
+  .m3-shape-lg { border-radius: 24px; }
+  .m3-shape-xl { border-radius: 32px; }
+  .m3-shape-full { border-radius: 9999px; }
+  .m3-touch-target {
+    min-width: 48px;
+    min-height: 48px;
+  }
+}
+
+.m3-pressable {
+  transition: transform 100ms cubic-bezier(0.2, 0, 0, 1), box-shadow 100ms ease, background-color 100ms ease;
+  user-select: none;
+}
+.m3-pressable:active {
+  transform: scale(0.94);
+}
+
+@keyframes m3-ripple-ping {
+  0% { transform: scale(1); opacity: 0.35; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.m3-ping::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--m3-primary);
+  animation: m3-ripple-ping 450ms ease-out forwards;
+  pointer-events: none;
+}
+
+@keyframes m3-scan {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.m3-scanning {
+  animation: m3-scan 1.4s linear infinite;
+}

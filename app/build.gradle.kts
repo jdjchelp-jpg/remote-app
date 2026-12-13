@@ -50,7 +50,7 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Use AGP's standard debug keystore, which is generated automatically on CI and locally.
+      // Use AGP's automatically generated debug keystore on local and CI builds.
       signingConfig = signingConfigs.getByName("debug")
     }
   }

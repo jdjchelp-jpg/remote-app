@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.ActionCategory
@@ -86,11 +87,10 @@ import com.example.model.RemoteAction
 import com.example.model.RemoteLayoutStyle
 import com.example.model.RemoteProfile
 import com.example.protocol.UnifiedRemoteCatalog
-import com.example.ui.components.AmbientBackdropCanvas
-import com.example.ui.components.ExpressiveActionButton
 import com.example.ui.components.ExpressiveDPadCluster
-import com.example.ui.components.VerticalRockerPill
-import com.example.ui.components.liquidGlassSurface
+import com.example.ui.components.MinimalNumberTile
+import com.example.ui.components.MinimalRemoteTile
+import com.example.ui.components.PowerCircleButton
 import com.example.ui.theme.KeyColorBlue
 import com.example.ui.theme.KeyColorGreen
 import com.example.ui.theme.KeyColorRed
@@ -98,9 +98,6 @@ import com.example.ui.theme.KeyColorYellow
 import com.example.ui.theme.StatusExperimentalAmber
 import com.example.ui.theme.StatusVerifiedGreen
 import com.example.ui.viewmodel.BeamRemoteUiState
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -134,19 +131,11 @@ fun RemoteScreen(
     }
 
     val actionMap = remember(state.actions) { state.actions.associateBy { it.id } }
-    val deckBackdrop = rememberLayerBackdrop()
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Dedicated background layer behind remote controls for zero-cycle Liquid Glass refraction
-        AmbientBackdropCanvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(deckBackdrop)
-        )
-
         Column(
             modifier = Modifier
                 .widthIn(max = 620.dp)
@@ -200,7 +189,7 @@ fun RemoteScreen(
                         icon = { Icon(Icons.Rounded.ViewCompact, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("layout_compact_btn")
                     ) {
-                        Text("Compact", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(RemoteLayoutStyle.COMPACT_MODERN.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     SegmentedButton(
                         selected = !isCompact,
@@ -209,7 +198,7 @@ fun RemoteScreen(
                         icon = { Icon(Icons.Rounded.ViewComfy, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("layout_classic_btn")
                     ) {
-                        Text("Classic", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(RemoteLayoutStyle.FULL_CLASSIC.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -243,7 +232,6 @@ fun RemoteScreen(
                     favoriteIds = active.favoriteActionIds,
                     showUnsupported = state.settings.showUnsupportedActions,
                     hapticsEnabled = state.settings.hapticsEnabled,
-                    backdrop = deckBackdrop,
                     useLiquidGlass = state.settings.useLiquidGlass,
                     onTrigger = onTriggerAction
                 )
@@ -253,7 +241,6 @@ fun RemoteScreen(
                     allActions = state.actions,
                     showUnsupported = state.settings.showUnsupportedActions,
                     hapticsEnabled = state.settings.hapticsEnabled,
-                    backdrop = deckBackdrop,
                     useLiquidGlass = state.settings.useLiquidGlass,
                     onTrigger = onTriggerAction
                 )
@@ -623,183 +610,98 @@ private fun CompactModernDeck(
     favoriteIds: List<String>,
     showUnsupported: Boolean,
     hapticsEnabled: Boolean,
-    backdrop: Backdrop,
     useLiquidGlass: Boolean,
     onTrigger: (RemoteAction) -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Utility Row: Power (differentiated coral), Source, Mute
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            actionMap["power"]?.let { power ->
-                ExpressiveActionButton(
-                    action = power,
-                    hapticsEnabled = hapticsEnabled,
-                    onTrigger = onTrigger,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            actionMap["input"]?.let { input ->
-                if (showUnsupported || input.support != ActionSupport.UNSUPPORTED) {
-                    ExpressiveActionButton(
-                        action = input,
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            actionMap["mute"]?.let { mute ->
-                ExpressiveActionButton(
-                    action = mute,
-                    hapticsEnabled = hapticsEnabled,
-                    onTrigger = onTrigger,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        // 1. Centered Coral Power Circle
+        actionMap["power"]?.let { power ->
+            PowerCircleButton(
+                action = power,
+                hapticsEnabled = hapticsEnabled,
+                onTrigger = onTrigger,
+                minimalStyle = false
+            )
         }
 
-        // Expressive D-Pad flanked by Vol & Ch Rockers on wide containers, stacked cleanly on compact
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            if (maxWidth >= 390.dp) {
+        // 2. Centered Cross (+) D-Pad with deep teal circular select button
+        ExpressiveDPadCluster(
+            upAction = actionMap["dpad_up"],
+            downAction = actionMap["dpad_down"],
+            leftAction = actionMap["dpad_left"],
+            rightAction = actionMap["dpad_right"],
+            okAction = actionMap["ok"],
+            hapticsEnabled = hapticsEnabled,
+            onTrigger = onTrigger,
+            diameter = 228.dp,
+            useLiquidGlass = useLiquidGlass,
+            minimalStyle = false
+        )
+
+        // 3. Centered 3-Column Squircle Tile Grid
+        val tileRows = listOf(
+            listOf("vol_up", "vol_down", "mute"),
+            listOf("ch_up", "ch_down", "input"),
+            listOf("rewind", "play_pause", "fast_forward"),
+            listOf("back", "home", "menu")
+        )
+        Column(
+            modifier = Modifier
+                .widthIn(max = 286.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            tileRows.forEach { rowIds ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    VerticalRockerPill(
-                        title = "VOL",
-                        upAction = actionMap["vol_up"],
-                        downAction = actionMap["vol_down"],
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        backdrop = backdrop,
-                        useLiquidGlass = useLiquidGlass
-                    )
-                    ExpressiveDPadCluster(
-                        upAction = actionMap["dpad_up"],
-                        downAction = actionMap["dpad_down"],
-                        leftAction = actionMap["dpad_left"],
-                        rightAction = actionMap["dpad_right"],
-                        okAction = actionMap["ok"],
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        diameter = 220.dp,
-                        backdrop = backdrop,
-                        useLiquidGlass = useLiquidGlass
-                    )
-                    VerticalRockerPill(
-                        title = "CH",
-                        upAction = actionMap["ch_up"],
-                        downAction = actionMap["ch_down"],
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        backdrop = backdrop,
-                        useLiquidGlass = useLiquidGlass
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    ExpressiveDPadCluster(
-                        upAction = actionMap["dpad_up"],
-                        downAction = actionMap["dpad_down"],
-                        leftAction = actionMap["dpad_left"],
-                        rightAction = actionMap["dpad_right"],
-                        okAction = actionMap["ok"],
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        diameter = 224.dp,
-                        backdrop = backdrop,
-                        useLiquidGlass = useLiquidGlass
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        VerticalRockerPill(
-                            title = "VOL",
-                            upAction = actionMap["vol_up"],
-                            downAction = actionMap["vol_down"],
-                            hapticsEnabled = hapticsEnabled,
-                            onTrigger = onTrigger,
-                            backdrop = backdrop,
-                            useLiquidGlass = useLiquidGlass
-                        )
-                        VerticalRockerPill(
-                            title = "CH",
-                            upAction = actionMap["ch_up"],
-                            downAction = actionMap["ch_down"],
-                            hapticsEnabled = hapticsEnabled,
-                            onTrigger = onTrigger,
-                            backdrop = backdrop,
-                            useLiquidGlass = useLiquidGlass
-                        )
+                    rowIds.forEach { id ->
+                        val act = actionMap[id]
+                        if (act != null && (showUnsupported || act.support != ActionSupport.UNSUPPORTED || id != "input")) {
+                            MinimalRemoteTile(
+                                action = act,
+                                hapticsEnabled = hapticsEnabled,
+                                onTrigger = onTrigger,
+                                minimalStyle = false,
+                                showSupportTag = act.support == ActionSupport.MAPPED,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
         }
 
-        // Core Navigation Row: Back, Home, Menu
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            listOf("back", "home", "menu").forEach { id ->
-                actionMap[id]?.let { act ->
-                    ExpressiveActionButton(
-                        action = act,
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Media Playback Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("rewind", "play_pause", "fast_forward").forEach { id ->
-                actionMap[id]?.let { act ->
-                    ExpressiveActionButton(
-                        action = act,
-                        hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Optional / Virtual Quick Chips (favorites + platform virtual actions)
+        // 4. Optional / Virtual Quick Chips (favorites + platform virtual actions)
+        val coreCompactIds = setOf(
+            "power", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "ok",
+            "vol_up", "vol_down", "mute", "ch_up", "ch_down", "input",
+            "rewind", "play_pause", "fast_forward", "back", "home", "menu"
+        )
         val optionalActions = allActions.filter {
-            it.category == ActionCategory.SYSTEM_VIRTUAL || favoriteIds.contains(it.id)
+            (it.category == ActionCategory.SYSTEM_VIRTUAL || favoriteIds.contains(it.id)) &&
+                it.id !in coreCompactIds
         }.distinctBy { it.id }.filter {
             showUnsupported || it.support != ActionSupport.UNSUPPORTED
         }
 
         if (optionalActions.isNotEmpty()) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .widthIn(max = 310.dp)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "Optional & Virtual Keys",
@@ -807,16 +709,17 @@ private fun CompactModernDeck(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     optionalActions.forEach { act ->
-                        ExpressiveActionButton(
+                        MinimalRemoteTile(
                             action = act,
                             hapticsEnabled = hapticsEnabled,
                             onTrigger = onTrigger,
+                            minimalStyle = false,
                             showSupportTag = true,
-                            shape = RoundedCornerShape(14.dp)
+                            modifier = Modifier.width(88.dp)
                         )
                     }
                 }
@@ -832,125 +735,112 @@ private fun FullClassicDeck(
     allActions: List<RemoteAction>,
     showUnsupported: Boolean,
     hapticsEnabled: Boolean,
-    backdrop: Backdrop,
     useLiquidGlass: Boolean,
     onTrigger: (RemoteAction) -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Top hardware row: Power, Source, Info, Mute
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            actionMap["power"]?.let {
-                ExpressiveActionButton(
-                    action = it,
-                    hapticsEnabled = hapticsEnabled,
-                    onTrigger = onTrigger,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            listOf("input", "info", "mute").forEach { id ->
-                actionMap[id]?.let { act ->
-                    if (showUnsupported || act.support != ActionSupport.UNSUPPORTED) {
-                        ExpressiveActionButton(
-                            action = act,
-                            hapticsEnabled = hapticsEnabled,
-                            onTrigger = onTrigger,
-                            showSupportTag = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
+        // 1. Caption explaining support level indicators
+        Text(
+            text = "All remote commands — buttons still show their support level here.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+
+        // 2. Centered Minimal Power Button
+        actionMap["power"]?.let { power ->
+            PowerCircleButton(
+                action = power,
+                hapticsEnabled = hapticsEnabled,
+                onTrigger = onTrigger,
+                minimalStyle = true
+            )
         }
 
-        // 2. Classic Number Pad (1-9, 0)
-        val numRows = listOf(
+        // 3. Centered Minimal Cross (+) D-Pad
+        ExpressiveDPadCluster(
+            upAction = actionMap["dpad_up"],
+            downAction = actionMap["dpad_down"],
+            leftAction = actionMap["dpad_left"],
+            rightAction = actionMap["dpad_right"],
+            okAction = actionMap["ok"],
+            hapticsEnabled = hapticsEnabled,
+            onTrigger = onTrigger,
+            diameter = 216.dp,
+            useLiquidGlass = useLiquidGlass,
+            minimalStyle = true
+        )
+
+        // 4. Centered 3-Column Number Pad (1-9, 0 centered)
+        val numGrid = listOf(
             listOf("num_1", "num_2", "num_3"),
             listOf("num_4", "num_5", "num_6"),
-            listOf("num_7", "num_8", "num_9"),
-            listOf("channel_list", "num_0", "exit")
+            listOf("num_7", "num_8", "num_9")
         )
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .widthIn(max = 264.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            numRows.forEach { rowIds ->
+            numGrid.forEach { rowIds ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     rowIds.forEach { id ->
                         actionMap[id]?.let { act ->
-                            ExpressiveActionButton(
+                            MinimalNumberTile(
                                 action = act,
                                 hapticsEnabled = hapticsEnabled,
                                 onTrigger = onTrigger,
                                 showSupportTag = true,
                                 modifier = Modifier.weight(1f)
                             )
-                        }
+                        } ?: Spacer(Modifier.weight(1f))
                     }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Spacer(Modifier.weight(1f))
+                actionMap["num_0"]?.let { zero ->
+                    MinimalNumberTile(
+                        action = zero,
+                        hapticsEnabled = hapticsEnabled,
+                        onTrigger = onTrigger,
+                        showSupportTag = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                } ?: Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
+            }
         }
 
-        // 3. Rockers + D-Pad
+        // 5. Volume Up, Volume Down, Mute
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            VerticalRockerPill(
-                title = "VOL",
-                upAction = actionMap["vol_up"],
-                downAction = actionMap["vol_down"],
-                hapticsEnabled = hapticsEnabled,
-                onTrigger = onTrigger,
-                backdrop = backdrop,
-                useLiquidGlass = useLiquidGlass
-            )
-            ExpressiveDPadCluster(
-                upAction = actionMap["dpad_up"],
-                downAction = actionMap["dpad_down"],
-                leftAction = actionMap["dpad_left"],
-                rightAction = actionMap["dpad_right"],
-                okAction = actionMap["ok"],
-                hapticsEnabled = hapticsEnabled,
-                onTrigger = onTrigger,
-                diameter = 200.dp,
-                backdrop = backdrop,
-                useLiquidGlass = useLiquidGlass
-            )
-            VerticalRockerPill(
-                title = "CH",
-                upAction = actionMap["ch_up"],
-                downAction = actionMap["ch_down"],
-                hapticsEnabled = hapticsEnabled,
-                onTrigger = onTrigger,
-                backdrop = backdrop,
-                useLiquidGlass = useLiquidGlass
-            )
-        }
-
-        // 4. Nav + Guide/Tools/Smart Hub
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("back", "home", "menu", "guide").forEach { id ->
+            listOf("vol_up", "vol_down", "mute").forEach { id ->
                 actionMap[id]?.let { act ->
-                    ExpressiveActionButton(
+                    MinimalRemoteTile(
                         action = act,
                         hapticsEnabled = hapticsEnabled,
                         onTrigger = onTrigger,
+                        minimalStyle = true,
                         showSupportTag = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -958,60 +848,116 @@ private fun FullClassicDeck(
             }
         }
 
-        // 5. Colored A/B/C/D Buttons
+        // 6. Channel Up, Channel Down
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .widthIn(max = 196.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            val colorPairs = listOf(
-                "color_red" to KeyColorRed,
-                "color_green" to KeyColorGreen,
-                "color_yellow" to KeyColorYellow,
-                "color_blue" to KeyColorBlue
-            )
-            colorPairs.forEach { (id, tint) ->
+            listOf("ch_up", "ch_down").forEach { id ->
                 actionMap[id]?.let { act ->
-                    if (showUnsupported || act.support != ActionSupport.UNSUPPORTED) {
-                        ExpressiveActionButton(
-                            action = act,
-                            hapticsEnabled = hapticsEnabled,
-                            onTrigger = onTrigger,
-                            containerColor = tint.copy(alpha = 0.2f),
-                            contentColor = tint,
-                            showSupportTag = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 6. Media Transport Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf("prev", "rewind", "play_pause", "stop", "fast_forward", "next").forEach { id ->
-                actionMap[id]?.let { act ->
-                    ExpressiveActionButton(
+                    MinimalRemoteTile(
                         action = act,
                         hapticsEnabled = hapticsEnabled,
                         onTrigger = onTrigger,
+                        minimalStyle = true,
+                        showSupportTag = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // 7. Virtual Manufacturer Keys (E-Manual, History, Smart Hub, Tools)
+        // 7. 4-Button Transport Row: Rewind, Play/Pause, Stop, Fast Forward
+        Row(
+            modifier = Modifier
+                .widthIn(max = 336.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("rewind", "play_pause", "stop", "fast_forward").forEach { id ->
+                actionMap[id]?.let { act ->
+                    MinimalRemoteTile(
+                        action = act,
+                        hapticsEnabled = hapticsEnabled,
+                        onTrigger = onTrigger,
+                        minimalStyle = true,
+                        showSupportTag = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // 8. Navigation, Source & Track Skip Row
+        val navAndSourceIds = listOf("back", "home", "menu", "input", "prev", "next", "guide", "channel_list", "info", "exit")
+            .mapNotNull { actionMap[it] }
+            .filter { showUnsupported || it.support != ActionSupport.UNSUPPORTED }
+
+        if (navAndSourceIds.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier
+                    .widthIn(max = 340.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                navAndSourceIds.forEach { act ->
+                    MinimalRemoteTile(
+                        action = act,
+                        hapticsEnabled = hapticsEnabled,
+                        onTrigger = onTrigger,
+                        minimalStyle = true,
+                        showSupportTag = true,
+                        modifier = Modifier.width(78.dp)
+                    )
+                }
+            }
+        }
+
+        // 9. Colored A/B/C/D Keys
+        val colorPairs = listOf(
+            "color_red" to KeyColorRed,
+            "color_green" to KeyColorGreen,
+            "color_yellow" to KeyColorYellow,
+            "color_blue" to KeyColorBlue
+        ).mapNotNull { (id, tint) ->
+            actionMap[id]?.takeIf { showUnsupported || it.support != ActionSupport.UNSUPPORTED }?.let { it to tint }
+        }
+        if (colorPairs.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 336.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                colorPairs.forEach { (act, tint) ->
+                    MinimalRemoteTile(
+                        action = act,
+                        hapticsEnabled = hapticsEnabled,
+                        onTrigger = onTrigger,
+                        minimalStyle = true,
+                        showSupportTag = true,
+                        accentColor = tint,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // 10. Virtual Manufacturer Keys (Smart Hub, Tools, E-Manual, History)
         val virtualExtras = allActions.filter {
             it.id in listOf("smart_hub", "tools", "e_manual", "history")
         }.filter { showUnsupported || it.support != ActionSupport.UNSUPPORTED }
 
         if (virtualExtras.isNotEmpty()) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .widthIn(max = 340.dp)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = "Virtual Manufacturer Actions",
@@ -1019,15 +965,17 @@ private fun FullClassicDeck(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     virtualExtras.forEach { act ->
-                        ExpressiveActionButton(
+                        MinimalRemoteTile(
                             action = act,
                             hapticsEnabled = hapticsEnabled,
                             onTrigger = onTrigger,
-                            showSupportTag = true
+                            minimalStyle = true,
+                            showSupportTag = true,
+                            modifier = Modifier.width(80.dp)
                         )
                     }
                 }

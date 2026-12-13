@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -45,12 +50,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.RemoteAction
-import com.example.ui.components.AmbientBackdropCanvas
 import com.example.ui.components.ExpressiveActionButton
-import com.example.ui.components.liquidGlassSurface
 import com.example.ui.viewmodel.BeamRemoteUiState
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.abs
 
 @Composable
@@ -91,22 +92,41 @@ fun TrackpadScreen(
     var dragAccumY by remember { mutableFloatStateOf(0f) }
 
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-    val padTint = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-        alpha = if (state.settings.useLiquidGlass) 0.44f else 0.92f
-    )
-    val padBackdrop = rememberLayerBackdrop()
+    val glassEnabled = state.settings.useLiquidGlass
+    val padShape = RoundedCornerShape(28.dp)
+    val padBrush = if (glassEnabled) {
+        Brush.verticalGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.48f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.surfaceContainerHigh,
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            )
+        )
+    }
+    val padBorder = if (glassEnabled) {
+        BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.34f),
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                )
+            )
+        )
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Dedicated background source behind the glass trackpad surface
-        AmbientBackdropCanvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(padBackdrop)
-        )
-
         Column(
             modifier = Modifier
                 .widthIn(max = 620.dp)
@@ -154,15 +174,9 @@ fun TrackpadScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .liquidGlassSurface(
-                            backdrop = padBackdrop,
-                            enabled = state.settings.useLiquidGlass,
-                            shape = RoundedCornerShape(28.dp),
-                            tintColor = padTint,
-                            blurRadius = 22.dp,
-                            refractionHeight = 14.dp,
-                            refractionAmount = 26.dp
-                        )
+                        .clip(padShape)
+                        .background(padBrush)
+                        .border(padBorder, padShape)
                         .testTag("trackpad_surface")
                         .pointerInput(active.id, state.actions) {
                             detectTapGestures(
@@ -241,20 +255,14 @@ fun TrackpadScreen(
                     }
                 }
 
-                // Liquid Glass Vertical Scroll Strip
+                // Vertical Scroll Strip
                 Box(
                     modifier = Modifier
                         .width(56.dp)
                         .fillMaxHeight()
-                        .liquidGlassSurface(
-                            backdrop = padBackdrop,
-                            enabled = state.settings.useLiquidGlass,
-                            shape = RoundedCornerShape(28.dp),
-                            tintColor = padTint,
-                            blurRadius = 18.dp,
-                            refractionHeight = 10.dp,
-                            refractionAmount = 18.dp
-                        )
+                        .clip(padShape)
+                        .background(padBrush)
+                        .border(padBorder, padShape)
                 ) {
                     var scrollAccum by remember { mutableFloatStateOf(0f) }
                     Box(

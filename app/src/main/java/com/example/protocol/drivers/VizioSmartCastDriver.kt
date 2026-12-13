@@ -41,6 +41,10 @@ class VizioSmartCastDriver(
 
     override suspend fun connect(profile: RemoteProfile): DriverConnectResult =
         withContext(Dispatchers.IO) {
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            if (hostForUrl.isBlank()) {
+                return@withContext DriverConnectResult.Failed("Vizio SmartCast host IP is empty")
+            }
             val port = detectWorkingPort(profile.hostIp, profile.port)
             if (port == null) {
                 return@withContext DriverConnectResult.Failed(
@@ -57,13 +61,14 @@ class VizioSmartCastDriver(
             )
 
             // If we already have an auth token, validate it against /state/device/power_mode
-            if (!profile.authToken.isNullOrBlank()) {
-                val powerReq = Request.Builder()
-                    .url("https://${profile.hostIp}:$port/state/device/power_mode")
-                    .header("AUTH", profile.authToken)
-                    .get()
-                    .build()
+            val cleanToken = profile.authToken?.replace(Regex("[\\r\\n]"), "")?.trim()
+            if (!cleanToken.isNullOrBlank()) {
                 val valid = runCatching {
+                    val powerReq = Request.Builder()
+                        .url("https://$hostForUrl:$port/state/device/power_mode")
+                        .header("AUTH", cleanToken)
+                        .get()
+                        .build()
                     client.newCall(powerReq).execute().use { it.isSuccessful }
                 }.getOrDefault(false)
                 if (valid) {
@@ -77,17 +82,17 @@ class VizioSmartCastDriver(
             }
 
             // Start PIN pairing
-            val startBody = JSONObject().apply {
-                put("DEVICE_ID", "beamremote_android")
-                put("DEVICE_NAME", "BeamRemote")
-            }.toString().toRequestBody(jsonMedia)
-
-            val pairReq = Request.Builder()
-                .url("https://${profile.hostIp}:$port/pairing/start")
-                .put(startBody)
-                .build()
-
             runCatching {
+                val startBody = JSONObject().apply {
+                    put("DEVICE_ID", "beamremote_android")
+                    put("DEVICE_NAME", "BeamRemote")
+                }.toString().toRequestBody(jsonMedia)
+
+                val pairReq = Request.Builder()
+                    .url("https://$hostForUrl:$port/pairing/start")
+                    .put(startBody)
+                    .build()
+
                 client.newCall(pairReq).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     val item = runCatching { JSONObject(raw).optJSONObject("ITEM") }.getOrNull()
@@ -110,31 +115,34 @@ class VizioSmartCastDriver(
 
     override suspend fun submitPairing(profile: RemoteProfile, userInput: String): DriverConnectResult =
         withContext(Dispatchers.IO) {
-            val port = resolvedPortCache ?: detectWorkingPort(profile.hostIp, profile.port) ?: 7345
-            var observedFp = profile.tlsCertFingerprint
-            val client = networkManager.buildDeviceScopedHttpsClient(
-                expectedHostIp = profile.hostIp,
-                pinnedSha256 = profile.tlsCertFingerprint,
-                onObservedFingerprint = { observedFp = it }
-            )
-
-            val pairBody = JSONObject().apply {
-                put("DEVICE_ID", "beamremote_android")
-                put("CHALLENGE_TYPE", 1)
-                put("RESPONSE_VALUE", userInput.trim())
-                activePairingToken?.let { put("PAIRING_REQ_TOKEN", it) }
-            }.toString().toRequestBody(jsonMedia)
-
-            val req = Request.Builder()
-                .url("https://${profile.hostIp}:$port/pairing/pair")
-                .put(pairBody)
-                .build()
-
             runCatching {
+                val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+                require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+                val port = resolvedPortCache ?: detectWorkingPort(profile.hostIp, profile.port) ?: 7345
+                var observedFp = profile.tlsCertFingerprint
+                val client = networkManager.buildDeviceScopedHttpsClient(
+                    expectedHostIp = profile.hostIp,
+                    pinnedSha256 = profile.tlsCertFingerprint,
+                    onObservedFingerprint = { observedFp = it }
+                )
+
+                val pairBody = JSONObject().apply {
+                    put("DEVICE_ID", "beamremote_android")
+                    put("CHALLENGE_TYPE", 1)
+                    put("RESPONSE_VALUE", userInput.trim())
+                    activePairingToken?.let { put("PAIRING_REQ_TOKEN", it) }
+                }.toString().toRequestBody(jsonMedia)
+
+                val req = Request.Builder()
+                    .url("https://$hostForUrl:$port/pairing/pair")
+                    .put(pairBody)
+                    .build()
+
                 client.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     val json = JSONObject(raw)
-                    val token = json.optJSONObject("ITEM")?.optString("AUTH_TOKEN")?.takeIf { it.isNotBlank() }
+                    val token = json.optJSONObject("ITEM")?.optString("AUTH_TOKEN")
+                        ?.replace(Regex("[\\r\\n]"), "")?.trim()?.takeIf { it.isNotBlank() }
                     if (resp.isSuccessful && token != null) {
                         DriverConnectResult.Connected(
                             detail = "Vizio SmartCast paired on :$port",
@@ -163,30 +171,32 @@ class VizioSmartCastDriver(
             ?: return@withContext DriverCommandResult.Unsupported("${action.label} not supported on Vizio SmartCast")
 
         val port = resolvedPortCache ?: if (profile.port in listOf(7345, 9000)) profile.port else 7345
-        val token = profile.authToken
+        val token = profile.authToken?.replace(Regex("[\\r\\n]"), "")?.trim()?.takeIf { it.isNotBlank() }
             ?: return@withContext DriverCommandResult.Failed("Vizio AUTH_TOKEN missing; pair first", requiresReconnect = true)
 
-        val client = networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint)
-        val payload = JSONObject().apply {
-            put(
-                "KEYLIST",
-                JSONArray().put(
-                    JSONObject().apply {
-                        put("CODESET", keyPair.first)
-                        put("CODE", keyPair.second)
-                        put("ACTION", "KEYPRESS")
-                    }
-                )
-            )
-        }.toString().toRequestBody(jsonMedia)
-
-        val req = Request.Builder()
-            .url("https://${profile.hostIp}:$port/key_command/")
-            .header("AUTH", token)
-            .put(payload)
-            .build()
-
         runCatching {
+            val hostForUrl = networkManager.formatHostForUrl(profile.hostIp)
+            require(hostForUrl.isNotBlank()) { "Host IP is empty" }
+            val client = networkManager.buildDeviceScopedHttpsClient(profile.hostIp, profile.tlsCertFingerprint)
+            val payload = JSONObject().apply {
+                put(
+                    "KEYLIST",
+                    JSONArray().put(
+                        JSONObject().apply {
+                            put("CODESET", keyPair.first)
+                            put("CODE", keyPair.second)
+                            put("ACTION", "KEYPRESS")
+                        }
+                    )
+                )
+            }.toString().toRequestBody(jsonMedia)
+
+            val req = Request.Builder()
+                .url("https://$hostForUrl:$port/key_command/")
+                .header("AUTH", token)
+                .put(payload)
+                .build()
+
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     DriverCommandResult.Sent("Vizio key ${keyPair.first}:${keyPair.second}")

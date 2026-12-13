@@ -6,9 +6,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,19 +19,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,16 +47,25 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import kotlin.math.roundToInt
 
 data class GlassNavItem(
     val route: String,
@@ -66,9 +83,10 @@ fun AmbientBackdropCanvas(
     modifier: Modifier = Modifier
 ) {
     val bg = MaterialTheme.colorScheme.background
-    val primaryGlow = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-    val secondaryGlow = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
-    val tertiaryGlow = MaterialTheme.colorScheme.error.copy(alpha = 0.10f)
+    val isDark = bg.red < 0.3f && bg.green < 0.3f && bg.blue < 0.3f
+    val primaryGlow = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.20f else 0.06f)
+    val secondaryGlow = MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.14f else 0.04f)
+    val tertiaryGlow = MaterialTheme.colorScheme.error.copy(alpha = if (isDark) 0.09f else 0.03f)
 
     Canvas(
         modifier = modifier
@@ -144,8 +162,9 @@ fun Modifier.liquidGlassSurface(
 }
 
 /**
- * Interactive floating Liquid Glass bottom navigation capsule.
- * Respects WindowInsets.navigationBars and provides tactile scale + pill highlight.
+ * Interactive floating Liquid Glass bottom navigation capsule with a draggable Glass Slider thumb.
+ * Uses rememberCombinedBackdrop(backdrop, trackBackdrop) so the sliding glass lens refracts
+ * both the scrolling page backdrop and the tab track simultaneously.
  */
 @Composable
 fun InteractiveGlassBottomBar(
@@ -156,12 +175,21 @@ fun InteractiveGlassBottomBar(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barShape = RoundedCornerShape(32.dp)
+    if (items.isEmpty()) return
+
+    val barShape = RoundedCornerShape(34.dp)
     val surfaceTint = if (useLiquidGlass) {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.58f)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val selectedIndex = items.indexOfFirst { it.route == selectedRoute }.coerceAtLeast(0)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticIndex by remember(selectedIndex) { mutableIntStateOf(selectedIndex) }
 
     Box(
         modifier = modifier
@@ -170,85 +198,194 @@ fun InteractiveGlassBottomBar(
             .padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .liquidGlassSurface(
-                    backdrop = backdrop,
-                    enabled = useLiquidGlass,
-                    shape = barShape,
-                    tintColor = surfaceTint,
-                    blurRadius = 20.dp,
-                    refractionHeight = 14.dp,
-                    refractionAmount = 26.dp
-                )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEach { item ->
-                val selected = item.route == selectedRoute
-                val scale by animateFloatAsState(
-                    targetValue = if (selected) 1.03f else 0.98f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
-                    label = "glass_nav_scale"
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .liquidGlassSurface(
+                        backdrop = backdrop,
+                        enabled = useLiquidGlass,
+                        shape = barShape,
+                        tintColor = surfaceTint,
+                        blurRadius = 20.dp,
+                        refractionHeight = 12.dp,
+                        refractionAmount = 22.dp
+                    )
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val tabWidth = maxWidth / items.size
+                val tabWidthPx = with(density) { tabWidth.toPx() }
+                val maxOffsetPx = (tabWidthPx * (items.size - 1)).coerceAtLeast(0f)
+                val targetOffsetPx = selectedIndex * tabWidthPx
+
+                val animatedOffsetPx by animateFloatAsState(
+                    targetValue = if (isDragging) dragOffsetPx else targetOffsetPx,
+                    animationSpec = spring(
+                        dampingRatio = if (isDragging) 1f else 0.72f,
+                        stiffness = if (isDragging) 1600f else 480f
+                    ),
+                    label = "glass_slider_offset"
                 )
-                val pillColor by animateColorAsState(
-                    targetValue = if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (useLiquidGlass) 0.78f else 1f)
-                    } else {
-                        Color.Transparent
-                    },
-                    label = "glass_nav_pill"
-                )
-                val contentTint by animateColorAsState(
-                    targetValue = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    label = "glass_nav_tint"
+                val thumbScale by animateFloatAsState(
+                    targetValue = if (isDragging) 1.07f else 1f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+                    label = "glass_slider_scale"
                 )
 
-                Surface(
+                val trackBackdrop = rememberLayerBackdrop()
+                val activeHoverIndex = if (isDragging && tabWidthPx > 0f) {
+                    (dragOffsetPx / tabWidthPx).roundToInt().coerceIn(0, items.lastIndex)
+                } else {
+                    selectedIndex
+                }
+
+                // 1. Track layer: tab icons & labels captured into trackBackdrop when Liquid Glass is active
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .scale(scale)
-                        .minimumInteractiveComponentSize()
-                        .testTag("nav_${item.route}"),
-                    shape = RoundedCornerShape(24.dp),
-                    color = pillColor,
-                    contentColor = contentTint
+                        .fillMaxWidth()
+                        .let { base ->
+                            if (useLiquidGlass) base.layerBackdrop(trackBackdrop) else base
+                        }
+                        .pointerInput(items, tabWidthPx, selectedIndex) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    isDragging = true
+                                    dragOffsetPx = (selectedIndex * tabWidthPx).coerceIn(0f, maxOffsetPx)
+                                    lastHapticIndex = selectedIndex
+                                },
+                                onDragEnd = {
+                                    val snapped = if (tabWidthPx > 0f) {
+                                        (dragOffsetPx / tabWidthPx).roundToInt().coerceIn(0, items.lastIndex)
+                                    } else {
+                                        selectedIndex
+                                    }
+                                    isDragging = false
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(items[snapped].route)
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(0f, maxOffsetPx)
+                                if (tabWidthPx > 0f) {
+                                    val hovered = (dragOffsetPx / tabWidthPx).roundToInt().coerceIn(0, items.lastIndex)
+                                    if (hovered != lastHapticIndex) {
+                                        lastHapticIndex = hovered
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            }
+                        },
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = androidx.compose.material3.ripple()
-                            ) { onSelect(item.route) }
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                    items.forEachIndexed { index, item ->
+                        val active = index == activeHoverIndex
+                        val contentTint by animateColorAsState(
+                            targetValue = if (active) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            label = "glass_tab_tint"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .testTag("nav_${item.route}")
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = androidx.compose.material3.ripple()
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(item.route)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                contentDescription = item.label,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (active) item.selectedIcon else item.unselectedIcon,
+                                    contentDescription = item.label,
+                                    tint = contentTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = contentTint,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
+
+                // 2. Sliding Liquid Glass Thumb: combines outer page backdrop + inner trackBackdrop
+                val combinedThumbBackdrop = if (backdrop != null) {
+                    rememberCombinedBackdrop(backdrop, trackBackdrop)
+                } else {
+                    trackBackdrop
+                }
+                val thumbTint = if (useLiquidGlass) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDragging) 0.14f else 0.18f)
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                }
+
+                val thumbModifier = Modifier
+                    .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+                    .width(tabWidth)
+                    .height(56.dp)
+                    .scale(thumbScale)
+                    .testTag("glass_nav_slider_thumb")
+                    .let { base ->
+                        if (useLiquidGlass) {
+                            base.drawBackdrop(
+                                backdrop = combinedThumbBackdrop,
+                                shape = { CircleShape },
+                                effects = {
+                                    vibrancy()
+                                    lens(
+                                        refractionHeight = 12f.dp.toPx(),
+                                        refractionAmount = 16f.dp.toPx(),
+                                        depthEffect = true,
+                                        chromaticAberration = true
+                                    )
+                                },
+                                highlight = { Highlight.Default },
+                                onDrawSurface = {
+                                    drawRect(thumbTint)
+                                }
+                            )
+                        } else {
+                            base
+                                .clip(CircleShape)
+                                .background(thumbTint)
+                        }
+                    }
+
+                Box(modifier = thumbModifier)
             }
         }
     }
