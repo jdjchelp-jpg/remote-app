@@ -21,5 +21,6 @@ object AndroidTvFrame {
  fun read(input:InputStream):ByteArray {var shift=0;var length=0;while(true){val b=input.read();if(b<0)error("EOF while reading Android TV frame");length=length or ((b and 0x7f) shl shift);if((b and 0x80)==0)break;shift+=7;if(shift>28)error("Invalid Android TV frame length")};val result=ByteArray(length);var offset=0;while(offset<length){val count=input.read(result,offset,length-offset);if(count<0)error("Truncated Android TV frame");offset+=count};return result}
 }
 class AppleTvDriver:BoundaryDriver(ProtocolId.APPLE_TV){override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mediaControls=true)}
+class FireTvDriver:BoundaryDriver(ProtocolId.FIRE_TV){override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mute=true,textInput=true,keyboard=true,mediaControls=true,appLaunching=true)}
 class VizioSmartCastDriver:BoundaryDriver(ProtocolId.VIZIO){override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mute=true,inputSwitching=true,mediaControls=true,appLaunching=true)}
 class InfraredDriver:BoundaryDriver(ProtocolId.INFRARED){override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mute=true,channel=true,inputSwitching=true,mediaControls=true)}
