@@ -1,5 +1,5 @@
 # BeamRemote Web
 
-Open `index.html` in a browser or serve this directory with `python -m http.server 8080`.
+Run `python server.py` from this directory, then open `http://localhost:8000`. The bridge serves the UI and proxies Samsung legacy TCP 55000 and Roku ECP commands.
 
-This is the laptop control surface. It currently provides the complete remote UX and device selection flow; the `send()` function in `app.js` is the integration point for a local WebSocket/HTTP bridge to the Android protocol drivers.
+For an old Samsung J-series TV, add its IP and leave the device type as TV. For Roku, select Roku before adding the IP.
