@@ -1,0 +1,8 @@
+{
+  "name": "BeamRemote",
+  "description": "Offline-first universal TV and streaming device remote with multi-protocol LAN drivers, device profiles, and Connection Doctor diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
