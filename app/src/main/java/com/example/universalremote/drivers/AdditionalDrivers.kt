@@ -7,12 +7,12 @@ import java.io.InputStream
 import java.io.OutputStream
 
 abstract class BoundaryDriver(override val protocol:ProtocolId):ProtocolDriver {
- override suspend fun connect(device:Device)=Result.failure(UnsupportedOperationException("${protocol.name} pairing/transport is not configured"))
- override suspend fun send(device:Device,command:RemoteCommand)=Result.failure(UnsupportedOperationException("${protocol.name} command transport is not configured"))
+ override suspend fun connect(device:Device):Result<Unit> = Result.failure(UnsupportedOperationException("${protocol.name} pairing/transport is not configured"))
+ override suspend fun send(device:Device,command:RemoteCommand):Result<Unit> = Result.failure(UnsupportedOperationException("${protocol.name} command transport is not configured"))
 }
 class LgWebOsDriver:BoundaryDriver(ProtocolId.LG_WEBOS){override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mute=true,textInput=true,keyboard=true,pointer=true,mediaControls=true,appLaunching=true)}
 class AndroidTvRemoteDriver(private val certificateSha256:String?=null):BoundaryDriver(ProtocolId.ANDROID_TV){
- override suspend fun connect(device:Device)=runCatching{val factory=certificateSha256?.let{PinnedTls.socketFactory(it)} ?: error("Android TV certificate pin is required");factory.createSocket().use{socket->socket.connect(java.net.InetSocketAddress(device.host,6467),1200);socket.startHandshake()};factory.createSocket().use{socket->socket.connect(java.net.InetSocketAddress(device.host,6466),1200);socket.startHandshake()}}
+ override suspend fun connect(device:Device):Result<Unit> = runCatching{val factory=certificateSha256?.let{PinnedTls.socketFactory(it)} ?: error("Android TV certificate pin is required");factory.createSocket().use{socket->socket.connect(java.net.InetSocketAddress(device.host,6467),1200);(socket as javax.net.ssl.SSLSocket).startHandshake()};factory.createSocket().use{socket->socket.connect(java.net.InetSocketAddress(device.host,6466),1200);(socket as javax.net.ssl.SSLSocket).startHandshake()}}
  override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mute=true,textInput=true,keyboard=true,mediaControls=true,appLaunching=true)
 }
 

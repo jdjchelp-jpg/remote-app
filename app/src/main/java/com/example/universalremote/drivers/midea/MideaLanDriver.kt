@@ -25,6 +25,6 @@ class MideaUdpDiscovery(private val timeoutMs:Int=900) {
 class MideaLanDriver:ProtocolDriver {
  override val protocol=ProtocolId.MIDEA_LAN
  override suspend fun connect(device:Device)=runCatching { Socket().use{it.connect(InetSocketAddress(device.host,6444),1200);it.soTimeout=1200} }
- override suspend fun send(device:Device,command:RemoteCommand)=Result.failure(UnsupportedOperationException("Midea binary framing requires device version negotiation"))
+ override suspend fun send(device:Device,command:RemoteCommand):Result<Unit> = Result.failure(UnsupportedOperationException("Midea binary framing requires device version negotiation"))
  override fun capabilities(device:Device)=DeviceCapabilities(power=true)
 }

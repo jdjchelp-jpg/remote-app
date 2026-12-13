@@ -9,6 +9,6 @@ import java.net.URL
 class SamsungTizenDriver : ProtocolDriver {
  override val protocol=ProtocolId.SAMSUNG_TIZEN
  override suspend fun connect(device:Device):Result<Unit> = runCatching { val c=URL("http://${device.host}:8001/api/v2/").openConnection() as HttpURLConnection; c.connectTimeout=1200; c.readTimeout=1200; c.requestMethod="GET"; if(c.responseCode !in 200..299) error("Tizen info returned ${c.responseCode}"); c.disconnect() }
- override suspend fun send(device:Device,command:RemoteCommand)=Result.failure(UnsupportedOperationException("Tizen pairing is required before commands can be sent"))
+ override suspend fun send(device:Device,command:RemoteCommand):Result<Unit> = Result.failure(UnsupportedOperationException("Tizen pairing is required before commands can be sent"))
  override fun capabilities(device:Device)=DeviceCapabilities(power=true,navigation=true,volume=true,mute=true,channel=true,inputSwitching=true,textInput=true,mediaControls=true)
 }
