@@ -3,10 +3,15 @@ package com.example.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,17 +61,27 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +91,108 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ActionSupport
 import com.example.model.RemoteAction
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private fun Modifier.repeatableActionClickable(
+    action: RemoteAction,
+    enabled: Boolean,
+    hapticsEnabled: Boolean,
+    haptics: HapticFeedback,
+    interactionSource: MutableInteractionSource,
+    indication: Indication?,
+    onTrigger: (RemoteAction) -> Unit
+): Modifier = composed {
+    val coroutineScope = rememberCoroutineScope()
+    val currentAction by rememberUpdatedState(action)
+    val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val currentOnTrigger by rememberUpdatedState(onTrigger)
+
+    this
+        .indication(interactionSource, indication)
+        .semantics {
+            role = Role.Button
+            if (enabled) {
+                onClick(label = currentAction.label) {
+                    if (currentHapticsEnabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    currentOnTrigger(currentAction)
+                    true
+                }
+            } else {
+                disabled()
+            }
+        }
+        .pointerInput(action.id, enabled, action.repeatable) {
+            if (!enabled) return@pointerInput
+            val exitSlop = 14.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val press = PressInteraction.Press(down.position)
+                coroutineScope.launch { interactionSource.emit(press) }
+
+                var firedByHold = false
+                var cancelled = false
+                val repeatJob = if (currentAction.repeatable) {
+                    coroutineScope.launch {
+                        delay(180L)
+                        firedByHold = true
+                        if (currentHapticsEnabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        currentOnTrigger(currentAction)
+                        delay(125L)
+                        while (isActive) {
+                            if (currentHapticsEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            currentOnTrigger(currentAction)
+                            delay(90L)
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                var releasePos = down.position
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            if (change != null) releasePos = change.position
+                            break
+                        }
+                        val pos = change.position
+                        releasePos = pos
+                        val outside = pos.x < -exitSlop || pos.y < -exitSlop ||
+                            pos.x > size.width + exitSlop || pos.y > size.height + exitSlop
+                        if (change.isConsumed || outside) {
+                            cancelled = true
+                            break
+                        }
+                    }
+                } finally {
+                    repeatJob?.cancel()
+                    coroutineScope.launch {
+                        interactionSource.emit(
+                            if (cancelled) PressInteraction.Cancel(press) else PressInteraction.Release(press)
+                        )
+                    }
+                }
+
+                val movedTooFarForTap = (releasePos - down.position).getDistance() > viewConfiguration.touchSlop
+                if (!cancelled && !firedByHold && !movedTooFarForTap) {
+                    if (currentHapticsEnabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    currentOnTrigger(currentAction)
+                }
+            }
+        }
+}
 
 @Composable
 fun ExpressiveActionButton(
@@ -131,16 +248,15 @@ fun ExpressiveActionButton(
     ) {
         Box(
             modifier = Modifier
-                .clickable(
+                .repeatableActionClickable(
+                    action = action,
+                    enabled = !isUnsupported,
+                    hapticsEnabled = hapticsEnabled,
+                    haptics = haptics,
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(),
-                    enabled = !isUnsupported
-                ) {
-                    if (hapticsEnabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    onTrigger(action)
-                }
+                    onTrigger = onTrigger
+                )
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -445,16 +561,15 @@ private fun DPadDirectionButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
+                .repeatableActionClickable(
+                    action = action,
+                    enabled = enabled,
+                    hapticsEnabled = hapticsEnabled,
+                    haptics = haptics,
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = !minimalStyle),
-                    enabled = enabled
-                ) {
-                    if (hapticsEnabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    onTrigger(action)
-                },
+                    onTrigger = onTrigger
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -532,16 +647,15 @@ fun MinimalRemoteTile(
     ) {
         Box(
             modifier = Modifier
-                .clickable(
+                .repeatableActionClickable(
+                    action = action,
+                    enabled = !isUnsupported,
+                    hapticsEnabled = hapticsEnabled,
+                    haptics = haptics,
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(bounded = !minimalStyle),
-                    enabled = !isUnsupported
-                ) {
-                    if (hapticsEnabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    onTrigger(action)
-                }
+                    onTrigger = onTrigger
+                )
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -753,15 +867,21 @@ private fun RockerSegment(
 ) {
     val haptics = LocalHapticFeedback.current
     val enabled = action.support != ActionSupport.UNSUPPORTED
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(56.dp)
             .clip(CircleShape)
             .testTag("action_btn_${action.id}")
-            .clickable(enabled = enabled) {
-                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onTrigger(action)
-            },
+            .repeatableActionClickable(
+                action = action,
+                enabled = enabled,
+                hapticsEnabled = hapticsEnabled,
+                haptics = haptics,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = false),
+                onTrigger = onTrigger
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(

@@ -155,6 +155,18 @@ enum class RemoteLayoutStyle(val label: String) {
     FULL_CLASSIC("Full")
 }
 
+enum class TrackpadSpeed(
+    val label: String,
+    val stepDp: Float,
+    val scrollStepDp: Float,
+    val repeatDelayMs: Long,
+    val repeatIntervalMs: Long
+) {
+    NORMAL("Normal", stepDp = 24f, scrollStepDp = 20f, repeatDelayMs = 260L, repeatIntervalMs = 130L),
+    FAST("Fast", stepDp = 14f, scrollStepDp = 12f, repeatDelayMs = 190L, repeatIntervalMs = 90L),
+    TURBO("Turbo", stepDp = 9f, scrollStepDp = 8f, repeatDelayMs = 150L, repeatIntervalMs = 65L)
+}
+
 enum class ActionSupport(val badgeText: String) {
     NATIVE("Native"),
     MAPPED("Mapped"),

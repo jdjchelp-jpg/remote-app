@@ -6,7 +6,9 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.TrackpadSpeed
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,7 +19,8 @@ data class AppUserSettings(
     val hapticsEnabled: Boolean = true,
     val showUnsupportedActions: Boolean = true,
     val useDynamicColors: Boolean = false,
-    val useLiquidGlass: Boolean = true
+    val useLiquidGlass: Boolean = true,
+    val trackpadSpeed: TrackpadSpeed = TrackpadSpeed.FAST
 )
 
 class AppPreferencesDataStore(private val context: Context) {
@@ -27,15 +30,19 @@ class AppPreferencesDataStore(private val context: Context) {
         val SHOW_UNSUPPORTED = booleanPreferencesKey("show_unsupported_actions")
         val USE_DYNAMIC_COLORS = booleanPreferencesKey("use_dynamic_colors")
         val USE_LIQUID_GLASS = booleanPreferencesKey("use_liquid_glass")
+        val TRACKPAD_SPEED = stringPreferencesKey("trackpad_speed")
     }
 
     val settings: Flow<AppUserSettings> = context.dataStore.data.map { prefs ->
+        val speedName = prefs[Keys.TRACKPAD_SPEED]
+        val speed = TrackpadSpeed.entries.firstOrNull { it.name == speedName } ?: TrackpadSpeed.FAST
         AppUserSettings(
             activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID] ?: -1L,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             showUnsupportedActions = prefs[Keys.SHOW_UNSUPPORTED] ?: true,
             useDynamicColors = prefs[Keys.USE_DYNAMIC_COLORS] ?: false,
-            useLiquidGlass = prefs[Keys.USE_LIQUID_GLASS] ?: true
+            useLiquidGlass = prefs[Keys.USE_LIQUID_GLASS] ?: true,
+            trackpadSpeed = speed
         )
     }
 
@@ -57,5 +64,9 @@ class AppPreferencesDataStore(private val context: Context) {
 
     suspend fun setUseLiquidGlass(enabled: Boolean) {
         context.dataStore.edit { it[Keys.USE_LIQUID_GLASS] = enabled }
+    }
+
+    suspend fun setTrackpadSpeed(speed: TrackpadSpeed) {
+        context.dataStore.edit { it[Keys.TRACKPAD_SPEED] = speed.name }
     }
 }

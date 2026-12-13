@@ -17,6 +17,7 @@ import com.example.model.NetworkHealthState
 import com.example.model.RemoteAction
 import com.example.model.RemoteLayoutStyle
 import com.example.model.RemoteProfile
+import com.example.model.TrackpadSpeed
 import com.example.network.DiscoveryEngine
 import com.example.network.LocalNetworkManager
 import com.example.protocol.DriverCommandResult
@@ -533,6 +534,10 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setUseLiquidGlass(enabled: Boolean) {
         viewModelScope.launch { prefs.setUseLiquidGlass(enabled) }
+    }
+
+    fun setTrackpadSpeed(speed: TrackpadSpeed) {
+        viewModelScope.launch { prefs.setTrackpadSpeed(speed) }
     }
 
     fun clearFeedback() {

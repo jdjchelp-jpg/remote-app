@@ -100,9 +100,11 @@ class ExampleRobolectricTest {
         composeRule.waitUntilDoesNotExist(hasTestTag("connection_doctor_sheet"), timeoutMillis = 5000)
         composeRule.waitForIdle()
 
-        // Navigate to Trackpad and verify surface renders cleanly
+        // Navigate to Trackpad, verify surface and speed selector render cleanly
         composeRule.onNodeWithTag("nav_trackpad").performClick()
         composeRule.waitUntilExactlyOneExists(hasTestTag("trackpad_surface"), timeoutMillis = 5000)
+        composeRule.onNodeWithTag("trackpad_speed_turbo").performClick()
+        composeRule.onNodeWithTag("trackpad_speed_fast").performClick()
         composeRule.waitForIdle()
 
         // Navigate back to Devices and verify saved profile count updated

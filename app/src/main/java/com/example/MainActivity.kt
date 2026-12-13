@@ -246,6 +246,7 @@ fun BeamRemoteApp(viewModel: BeamRemoteViewModel) {
                                         state = state,
                                         onTriggerAction = { action -> viewModel.sendAction(action) },
                                         onSendText = viewModel::sendText,
+                                        onSelectTrackpadSpeed = viewModel::setTrackpadSpeed,
                                         onNavigateToDevices = { navigateTopLevel(TopRoute.DEVICES.route) }
                                     )
                                 }

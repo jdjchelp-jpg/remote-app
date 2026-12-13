@@ -50,8 +50,9 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // AGP generates the standard debug keystore automatically on CI and local builds.
-      signingConfig = signingConfigs.getByName("debug")
+      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+      // AI Studio.
+      signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
   compileOptions {

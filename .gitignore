@@ -17,5 +17,3 @@ local.properties
 .env
 debug.keystore
 .android-preview/
-.beamremote-stage/
-beamremote.zip
