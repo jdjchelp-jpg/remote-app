@@ -10,7 +10,13 @@
     <meta name="twitter:image" content="https://bolt.new/static/og_default.png" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><main style="padding:24px;font-family:system-ui,sans-serif"><h1>Loading BeamRemote…</h1><p>If this message remains, the browser is not loading the Vite module.</p></main></div>
+    <script>
+      window.addEventListener('error', function (event) {
+        var root = document.getElementById('root');
+        root.innerHTML = '<main style="padding:24px;font-family:system-ui,sans-serif;color:#202124"><h1>BeamRemote could not load</h1><p>' + (event.error?.message || event.message || 'Unknown browser error') + '</p><p>Restart the Vite server and refresh with Ctrl+F5.</p></main>';
+      });
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
