@@ -1219,6 +1219,15 @@ private fun CustomMappingSheet(
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("close_mapping_sheet_btn")
+            ) {
+                Text("Done")
+            }
             Spacer(Modifier.height(18.dp))
         }
     }

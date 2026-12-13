@@ -342,10 +342,12 @@ fun InteractiveGlassBottomBar(
                 }
 
                 // 2. Sliding Liquid Glass Thumb: combines outer page backdrop + inner trackBackdrop
-                val combinedThumbBackdrop = if (backdrop != null) {
-                    rememberCombinedBackdrop(backdrop, trackBackdrop)
-                } else {
-                    trackBackdrop
+                val combinedThumbBackdrop = androidx.compose.runtime.key(backdrop != null) {
+                    if (backdrop != null) {
+                        rememberCombinedBackdrop(backdrop, trackBackdrop)
+                    } else {
+                        trackBackdrop
+                    }
                 }
                 val thumbTint = if (useLiquidGlass) {
                     MaterialTheme.colorScheme.primary.copy(alpha = if (isDragging) 0.14f else 0.18f)
@@ -360,7 +362,7 @@ fun InteractiveGlassBottomBar(
                     .scale(thumbScale)
                     .testTag("glass_nav_slider_thumb")
                     .let { base ->
-                        if (useLiquidGlass) {
+                        if (useLiquidGlass && tabWidth > 0.dp) {
                             base.drawBackdrop(
                                 backdrop = combinedThumbBackdrop,
                                 shape = { CircleShape },

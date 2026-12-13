@@ -17,9 +17,5 @@ local.properties
 .env
 debug.keystore
 .android-preview/
-.gradle-dist/
+.beamremote-stage/
 beamremote.zip
-.beamremote-new/
-.beamremote-next/
-.remote-web-next/
-.aistudio/

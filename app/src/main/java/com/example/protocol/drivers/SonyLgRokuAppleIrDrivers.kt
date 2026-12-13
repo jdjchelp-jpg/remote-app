@@ -293,7 +293,7 @@ class LgWebOsDriver(
                 webSocket = client.newWebSocket(
                     request,
                     object : WebSocketListener() {
-                        override fun onOpen(ws: WebSocket, response: Response) {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
                             val reg = JSONObject().apply {
                                 put("type", "register")
                                 put("id", "reg_${msgId.getAndIncrement()}")
@@ -306,10 +306,10 @@ class LgWebOsDriver(
                                     })
                                 })
                             }.toString()
-                            ws.send(reg)
+                            webSocket.send(reg)
                         }
 
-                        override fun onMessage(ws: WebSocket, text: String) {
+                        override fun onMessage(webSocket: WebSocket, text: String) {
                             val json = runCatching { JSONObject(text) }.getOrNull() ?: return
                             when (json.optString("type")) {
                                 "registered" -> {
@@ -348,16 +348,16 @@ class LgWebOsDriver(
                             }
                         }
 
-                        override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-                            if (webSocket === ws) webSocket = null
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            if (this@LgWebOsDriver.webSocket === webSocket) this@LgWebOsDriver.webSocket = null
                         }
 
-                        override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                            if (webSocket === ws) webSocket = null
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            if (this@LgWebOsDriver.webSocket === webSocket) this@LgWebOsDriver.webSocket = null
                         }
 
-                        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                            if (webSocket === ws) webSocket = null
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            if (this@LgWebOsDriver.webSocket === webSocket) this@LgWebOsDriver.webSocket = null
                             resultRef.set(DriverConnectResult.Failed("LG webOS WS error: ${t.message}"))
                             latch.countDown()
                         }

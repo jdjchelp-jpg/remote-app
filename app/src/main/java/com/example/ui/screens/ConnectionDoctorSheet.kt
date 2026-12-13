@@ -16,9 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -115,7 +115,7 @@ fun ConnectionDoctorSheet(
                                 "Failed"
                             )
                             DiagnosticStageStatus.NOT_VERIFIED -> Triple(
-                                Icons.Rounded.HelpOutline,
+                                Icons.AutoMirrored.Rounded.HelpOutline,
                                 MaterialTheme.colorScheme.onSurfaceVariant,
                                 "Unverified"
                             )

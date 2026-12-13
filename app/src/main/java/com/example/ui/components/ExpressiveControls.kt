@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Menu
@@ -800,7 +800,7 @@ fun iconForKey(iconKey: String?): ImageVector? = when (iconKey) {
     "stop" -> Icons.Rounded.Stop
     "prev" -> Icons.Rounded.SkipPrevious
     "next" -> Icons.Rounded.SkipNext
-    "input" -> Icons.Rounded.Input
+    "input" -> Icons.AutoMirrored.Rounded.Input
     "tools" -> Icons.Rounded.Settings
     "info", "e_manual" -> Icons.Rounded.Info
     "guide", "channel_list" -> Icons.Rounded.Tv

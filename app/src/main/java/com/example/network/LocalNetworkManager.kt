@@ -76,9 +76,9 @@ class LocalNetworkManager(private val context: Context) {
     }
 
     private val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val wifiManager =
-        context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private val irManager =
         context.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
 
@@ -136,12 +136,12 @@ class LocalNetworkManager(private val context: Context) {
             }
         }
         networkCallback = cb
-        runCatching { connectivityManager.registerNetworkCallback(request, cb) }
+        runCatching { connectivityManager?.registerNetworkCallback(request, cb) }
     }
 
     fun stopMonitoring() {
         networkCallback?.let { cb ->
-            runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
         releaseMulticastLock()
@@ -167,7 +167,7 @@ class LocalNetworkManager(private val context: Context) {
             true
         }
 
-        val activeNetwork = connectivityManager.activeNetwork
+        val activeNetwork = connectivityManager?.activeNetwork
         val caps = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
         val isWifiOrEth = caps != null && (
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
@@ -225,7 +225,7 @@ class LocalNetworkManager(private val context: Context) {
     fun acquireMulticastLock() {
         try {
             if (multicastLock == null) {
-                multicastLock = wifiManager.createMulticastLock("BeamRemoteMulticastLock").apply {
+                multicastLock = wifiManager?.createMulticastLock("BeamRemoteMulticastLock")?.apply {
                     setReferenceCounted(false)
                 }
             }

@@ -40,7 +40,7 @@ class DiscoveryEngine(
     context: Context,
     private val networkManager: LocalNetworkManager
 ) {
-    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val discoveredMap = ConcurrentHashMap<String, DiscoveredDevice>()
 
     private val _discoveredDevices = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
@@ -125,7 +125,8 @@ class DiscoveryEngine(
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
             }
             runCatching {
-                nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
+                val manager = nsdManager ?: return
+                manager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
                 synchronized(activeListeners) { activeListeners.add(listener) }
             }.onFailure {
                 appendLog("NsdManager error on $serviceType: ${it.message}")
@@ -136,7 +137,7 @@ class DiscoveryEngine(
     @Suppress("DEPRECATION")
     private fun resolveNsdService(serviceInfo: NsdServiceInfo, scope: CoroutineScope) {
         runCatching {
-            nsdManager.resolveService(
+            nsdManager?.resolveService(
                 serviceInfo,
                 object : NsdManager.ResolveListener {
                     override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
@@ -164,7 +165,7 @@ class DiscoveryEngine(
             activeListeners.toList().also { activeListeners.clear() }
         }
         for (listener in copy) {
-            runCatching { nsdManager.stopServiceDiscovery(listener) }
+            runCatching { nsdManager?.stopServiceDiscovery(listener) }
         }
     }
 
