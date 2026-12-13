@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -38,17 +37,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.RemoteAction
+import com.example.ui.components.AmbientBackdropCanvas
 import com.example.ui.components.ExpressiveActionButton
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.viewmodel.BeamRemoteUiState
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.abs
 
 @Composable
@@ -89,18 +91,27 @@ fun TrackpadScreen(
     var dragAccumY by remember { mutableFloatStateOf(0f) }
 
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-    val surfaceTop = MaterialTheme.colorScheme.surfaceContainerHigh
-    val surfaceBottom = MaterialTheme.colorScheme.surfaceContainerLow
+    val padTint = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = if (state.settings.useLiquidGlass) 0.44f else 0.92f
+    )
+    val padBackdrop = rememberLayerBackdrop()
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Dedicated background source behind the glass trackpad surface
+        AmbientBackdropCanvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(padBackdrop)
+        )
+
         Column(
             modifier = Modifier
                 .widthIn(max = 620.dp)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header
@@ -132,7 +143,7 @@ fun TrackpadScreen(
                 }
             }
 
-            // Expressive Touch Surface + Right Scroll Strip
+            // Liquid Glass Gesture Touch Surface + Right Scroll Strip
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -143,8 +154,15 @@ fun TrackpadScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)))
+                        .liquidGlassSurface(
+                            backdrop = padBackdrop,
+                            enabled = state.settings.useLiquidGlass,
+                            shape = RoundedCornerShape(28.dp),
+                            tintColor = padTint,
+                            blurRadius = 22.dp,
+                            refractionHeight = 14.dp,
+                            refractionAmount = 26.dp
+                        )
                         .testTag("trackpad_surface")
                         .pointerInput(active.id, state.actions) {
                             detectTapGestures(
@@ -211,25 +229,32 @@ fun TrackpadScreen(
                         Icon(
                             imageVector = Icons.Rounded.TouchApp,
                             contentDescription = "Gesture touch surface",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             modifier = Modifier.size(44.dp)
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Swipe D-Pad • Tap OK",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                         )
                     }
                 }
 
-                // Vertical Scroll Strip
-                Surface(
+                // Liquid Glass Vertical Scroll Strip
+                Box(
                     modifier = Modifier
                         .width(56.dp)
-                        .fillMaxHeight(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        .fillMaxHeight()
+                        .liquidGlassSurface(
+                            backdrop = padBackdrop,
+                            enabled = state.settings.useLiquidGlass,
+                            shape = RoundedCornerShape(28.dp),
+                            tintColor = padTint,
+                            blurRadius = 18.dp,
+                            refractionHeight = 10.dp,
+                            refractionAmount = 18.dp
+                        )
                 ) {
                     var scrollAccum by remember { mutableFloatStateOf(0f) }
                     Box(

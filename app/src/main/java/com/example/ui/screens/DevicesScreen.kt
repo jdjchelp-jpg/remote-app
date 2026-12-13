@@ -95,6 +95,7 @@ fun DevicesScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onToggleShowUnsupported: (Boolean) -> Unit,
     onToggleDynamicColors: (Boolean) -> Unit,
+    onToggleLiquidGlass: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showManualProbeDialog by remember { mutableStateOf(false) }
@@ -109,7 +110,7 @@ fun DevicesScreen(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Network & Version-Aware Permission Diagnostics Card
@@ -217,15 +218,17 @@ fun DevicesScreen(
                 }
             }
 
-            // 5. App Preferences (Haptics, Unsupported keys, Dynamic color)
+            // 5. App Preferences (Liquid Glass, Haptics, Unsupported keys, Dynamic color)
             item {
                 PreferencesCard(
                     hapticsEnabled = state.settings.hapticsEnabled,
                     showUnsupported = state.settings.showUnsupportedActions,
                     useDynamicColors = state.settings.useDynamicColors,
+                    useLiquidGlass = state.settings.useLiquidGlass,
                     onToggleHaptics = onToggleHaptics,
                     onToggleShowUnsupported = onToggleShowUnsupported,
-                    onToggleDynamicColors = onToggleDynamicColors
+                    onToggleDynamicColors = onToggleDynamicColors,
+                    onToggleLiquidGlass = onToggleLiquidGlass
                 )
             }
 
@@ -658,9 +661,11 @@ private fun PreferencesCard(
     hapticsEnabled: Boolean,
     showUnsupported: Boolean,
     useDynamicColors: Boolean,
+    useLiquidGlass: Boolean,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleShowUnsupported: (Boolean) -> Unit,
-    onToggleDynamicColors: (Boolean) -> Unit
+    onToggleDynamicColors: (Boolean) -> Unit,
+    onToggleLiquidGlass: (Boolean) -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -677,6 +682,7 @@ private fun PreferencesCard(
                 Spacer(Modifier.width(8.dp))
                 Text("Remote Preferences", style = MaterialTheme.typography.titleMedium)
             }
+            ToggleRow("Liquid Glass Surfaces", "Real-time blur & refraction on navigation bar, D-pad, and Trackpad", useLiquidGlass, onToggleLiquidGlass)
             ToggleRow("Haptic Button Feedback", "Tactile pulse on remote presses", hapticsEnabled, onToggleHaptics)
             ToggleRow("Show Unsupported Optional Keys", "Display dimmed E-Manual, History & A/B/C/D keys with support tags", showUnsupported, onToggleShowUnsupported)
             ToggleRow("Android 12+ Dynamic Colors", "Match phone wallpaper palette (Material You)", useDynamicColors, onToggleDynamicColors)

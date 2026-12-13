@@ -86,9 +86,11 @@ import com.example.model.RemoteAction
 import com.example.model.RemoteLayoutStyle
 import com.example.model.RemoteProfile
 import com.example.protocol.UnifiedRemoteCatalog
+import com.example.ui.components.AmbientBackdropCanvas
 import com.example.ui.components.ExpressiveActionButton
 import com.example.ui.components.ExpressiveDPadCluster
 import com.example.ui.components.VerticalRockerPill
+import com.example.ui.components.liquidGlassSurface
 import com.example.ui.theme.KeyColorBlue
 import com.example.ui.theme.KeyColorGreen
 import com.example.ui.theme.KeyColorRed
@@ -96,6 +98,9 @@ import com.example.ui.theme.KeyColorYellow
 import com.example.ui.theme.StatusExperimentalAmber
 import com.example.ui.theme.StatusVerifiedGreen
 import com.example.ui.viewmodel.BeamRemoteUiState
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -129,17 +134,25 @@ fun RemoteScreen(
     }
 
     val actionMap = remember(state.actions) { state.actions.associateBy { it.id } }
+    val deckBackdrop = rememberLayerBackdrop()
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Dedicated background layer behind remote controls for zero-cycle Liquid Glass refraction
+        AmbientBackdropCanvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(deckBackdrop)
+        )
+
         Column(
             modifier = Modifier
                 .widthIn(max = 620.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Header: Profile Selector + Connection Chip + Layout Toggle
@@ -230,6 +243,8 @@ fun RemoteScreen(
                     favoriteIds = active.favoriteActionIds,
                     showUnsupported = state.settings.showUnsupportedActions,
                     hapticsEnabled = state.settings.hapticsEnabled,
+                    backdrop = deckBackdrop,
+                    useLiquidGlass = state.settings.useLiquidGlass,
                     onTrigger = onTriggerAction
                 )
             } else {
@@ -238,6 +253,8 @@ fun RemoteScreen(
                     allActions = state.actions,
                     showUnsupported = state.settings.showUnsupportedActions,
                     hapticsEnabled = state.settings.hapticsEnabled,
+                    backdrop = deckBackdrop,
+                    useLiquidGlass = state.settings.useLiquidGlass,
                     onTrigger = onTriggerAction
                 )
             }
@@ -606,6 +623,8 @@ private fun CompactModernDeck(
     favoriteIds: List<String>,
     showUnsupported: Boolean,
     hapticsEnabled: Boolean,
+    backdrop: Backdrop,
+    useLiquidGlass: Boolean,
     onTrigger: (RemoteAction) -> Unit
 ) {
     Column(
@@ -663,7 +682,9 @@ private fun CompactModernDeck(
                         upAction = actionMap["vol_up"],
                         downAction = actionMap["vol_down"],
                         hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger
+                        onTrigger = onTrigger,
+                        backdrop = backdrop,
+                        useLiquidGlass = useLiquidGlass
                     )
                     ExpressiveDPadCluster(
                         upAction = actionMap["dpad_up"],
@@ -673,14 +694,18 @@ private fun CompactModernDeck(
                         okAction = actionMap["ok"],
                         hapticsEnabled = hapticsEnabled,
                         onTrigger = onTrigger,
-                        diameter = 220.dp
+                        diameter = 220.dp,
+                        backdrop = backdrop,
+                        useLiquidGlass = useLiquidGlass
                     )
                     VerticalRockerPill(
                         title = "CH",
                         upAction = actionMap["ch_up"],
                         downAction = actionMap["ch_down"],
                         hapticsEnabled = hapticsEnabled,
-                        onTrigger = onTrigger
+                        onTrigger = onTrigger,
+                        backdrop = backdrop,
+                        useLiquidGlass = useLiquidGlass
                     )
                 }
             } else {
@@ -697,7 +722,9 @@ private fun CompactModernDeck(
                         okAction = actionMap["ok"],
                         hapticsEnabled = hapticsEnabled,
                         onTrigger = onTrigger,
-                        diameter = 224.dp
+                        diameter = 224.dp,
+                        backdrop = backdrop,
+                        useLiquidGlass = useLiquidGlass
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -708,14 +735,18 @@ private fun CompactModernDeck(
                             upAction = actionMap["vol_up"],
                             downAction = actionMap["vol_down"],
                             hapticsEnabled = hapticsEnabled,
-                            onTrigger = onTrigger
+                            onTrigger = onTrigger,
+                            backdrop = backdrop,
+                            useLiquidGlass = useLiquidGlass
                         )
                         VerticalRockerPill(
                             title = "CH",
                             upAction = actionMap["ch_up"],
                             downAction = actionMap["ch_down"],
                             hapticsEnabled = hapticsEnabled,
-                            onTrigger = onTrigger
+                            onTrigger = onTrigger,
+                            backdrop = backdrop,
+                            useLiquidGlass = useLiquidGlass
                         )
                     }
                 }
@@ -801,6 +832,8 @@ private fun FullClassicDeck(
     allActions: List<RemoteAction>,
     showUnsupported: Boolean,
     hapticsEnabled: Boolean,
+    backdrop: Backdrop,
+    useLiquidGlass: Boolean,
     onTrigger: (RemoteAction) -> Unit
 ) {
     Column(
@@ -880,7 +913,9 @@ private fun FullClassicDeck(
                 upAction = actionMap["vol_up"],
                 downAction = actionMap["vol_down"],
                 hapticsEnabled = hapticsEnabled,
-                onTrigger = onTrigger
+                onTrigger = onTrigger,
+                backdrop = backdrop,
+                useLiquidGlass = useLiquidGlass
             )
             ExpressiveDPadCluster(
                 upAction = actionMap["dpad_up"],
@@ -890,14 +925,18 @@ private fun FullClassicDeck(
                 okAction = actionMap["ok"],
                 hapticsEnabled = hapticsEnabled,
                 onTrigger = onTrigger,
-                diameter = 200.dp
+                diameter = 200.dp,
+                backdrop = backdrop,
+                useLiquidGlass = useLiquidGlass
             )
             VerticalRockerPill(
                 title = "CH",
                 upAction = actionMap["ch_up"],
                 downAction = actionMap["ch_down"],
                 hapticsEnabled = hapticsEnabled,
-                onTrigger = onTrigger
+                onTrigger = onTrigger,
+                backdrop = backdrop,
+                useLiquidGlass = useLiquidGlass
             )
         }
 

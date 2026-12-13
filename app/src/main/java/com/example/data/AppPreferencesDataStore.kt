@@ -16,7 +16,8 @@ data class AppUserSettings(
     val activeProfileId: Long = -1L,
     val hapticsEnabled: Boolean = true,
     val showUnsupportedActions: Boolean = true,
-    val useDynamicColors: Boolean = false
+    val useDynamicColors: Boolean = false,
+    val useLiquidGlass: Boolean = true
 )
 
 class AppPreferencesDataStore(private val context: Context) {
@@ -25,6 +26,7 @@ class AppPreferencesDataStore(private val context: Context) {
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val SHOW_UNSUPPORTED = booleanPreferencesKey("show_unsupported_actions")
         val USE_DYNAMIC_COLORS = booleanPreferencesKey("use_dynamic_colors")
+        val USE_LIQUID_GLASS = booleanPreferencesKey("use_liquid_glass")
     }
 
     val settings: Flow<AppUserSettings> = context.dataStore.data.map { prefs ->
@@ -32,7 +34,8 @@ class AppPreferencesDataStore(private val context: Context) {
             activeProfileId = prefs[Keys.ACTIVE_PROFILE_ID] ?: -1L,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             showUnsupportedActions = prefs[Keys.SHOW_UNSUPPORTED] ?: true,
-            useDynamicColors = prefs[Keys.USE_DYNAMIC_COLORS] ?: false
+            useDynamicColors = prefs[Keys.USE_DYNAMIC_COLORS] ?: false,
+            useLiquidGlass = prefs[Keys.USE_LIQUID_GLASS] ?: true
         )
     }
 
@@ -50,5 +53,9 @@ class AppPreferencesDataStore(private val context: Context) {
 
     suspend fun setUseDynamicColors(enabled: Boolean) {
         context.dataStore.edit { it[Keys.USE_DYNAMIC_COLORS] = enabled }
+    }
+
+    suspend fun setUseLiquidGlass(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.USE_LIQUID_GLASS] = enabled }
     }
 }

@@ -442,6 +442,10 @@ class BeamRemoteViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { prefs.setUseDynamicColors(enabled) }
     }
 
+    fun setUseLiquidGlass(enabled: Boolean) {
+        viewModelScope.launch { prefs.setUseLiquidGlass(enabled) }
+    }
+
     fun clearFeedback() {
         _lastFeedback.value = null
     }

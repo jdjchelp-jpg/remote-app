@@ -17,6 +17,6 @@ local.properties
 .env
 debug.keystore
 .android-preview/
-.beamremote-inspect/
-beamremote.zip
+.beamremote-new/
 .gradle-dist/
+beamremote.zip

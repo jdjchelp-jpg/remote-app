@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.ActionSupport
 import com.example.model.RemoteAction
+import com.kyant.backdrop.Backdrop
 
 @Composable
 fun ExpressiveActionButton(
@@ -185,9 +186,12 @@ fun ExpressiveDPadCluster(
     hapticsEnabled: Boolean,
     onTrigger: (RemoteAction) -> Unit,
     modifier: Modifier = Modifier,
-    diameter: Dp = 248.dp
+    diameter: Dp = 248.dp,
+    backdrop: Backdrop? = null,
+    useLiquidGlass: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
+    val glassTint = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f)
     val ringGradient = Brush.radialGradient(
         colors = listOf(
             MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -195,11 +199,27 @@ fun ExpressiveDPadCluster(
         )
     )
 
-    Box(
-        modifier = modifier
+    val ringModifier = if (useLiquidGlass && backdrop != null) {
+        modifier
+            .size(diameter)
+            .liquidGlassSurface(
+                backdrop = backdrop,
+                enabled = true,
+                shape = CircleShape,
+                tintColor = glassTint,
+                blurRadius = 20.dp,
+                refractionHeight = 14.dp,
+                refractionAmount = 28.dp
+            )
+    } else {
+        modifier
             .size(diameter)
             .clip(CircleShape)
-            .background(ringGradient),
+            .background(ringGradient)
+    }
+
+    Box(
+        modifier = ringModifier,
         contentAlignment = Alignment.Center
     ) {
         // Directional buttons
@@ -351,13 +371,24 @@ fun VerticalRockerPill(
     downAction: RemoteAction?,
     hapticsEnabled: Boolean,
     onTrigger: (RemoteAction) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop? = null,
+    useLiquidGlass: Boolean = false
 ) {
-    Surface(
-        modifier = modifier.width(76.dp),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp
+    val pillShape = RoundedCornerShape(28.dp)
+    val glassTint = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (useLiquidGlass) 0.52f else 1f)
+    Box(
+        modifier = modifier
+            .width(76.dp)
+            .liquidGlassSurface(
+                backdrop = backdrop,
+                enabled = useLiquidGlass,
+                shape = pillShape,
+                tintColor = glassTint,
+                blurRadius = 16.dp,
+                refractionHeight = 10.dp,
+                refractionAmount = 18.dp
+            )
     ) {
         Column(
             modifier = Modifier.padding(vertical = 8.dp),
